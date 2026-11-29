@@ -92,6 +92,8 @@ export const HAND_MOTIONS = {
   // 脇をしめて、軽く握った手を鎖骨のあたりでくっつける（2026-11-21 先生）。動きは 1.6 秒（寄せる 0.8・戻る 0.8）、0.8 秒で止めて保つ
   fists_chest: { pose: 'fists', times: [0.0, 0.75, 0.8, 1.6] },
   lean_wave: { pose: 'knees', times: [0.0, 0.95, 1.1, 2.3], wave: { side: 'right', start: 1.3, rise: 1.2 } },   // rise 0.7 では手が速く回った
+  // 四つん這い（2026-11-29 先生）：ひざを床へつき始めたら手を床へ伸ばし、四つん這いになった所（2.9 秒）で床につく。起き上がるときは 1.4 秒かけて手を戻す（0.6 秒では手首が 1 コマ 17 度回った）
+  crawl: { pose: 'floor', times: [1.5, 2.9, 2.9, 4.3] },
 };
 
 // 前かがみのまま手を振る（lean_wave）：手のひらの中心を顔の横へ（頭の骨から、キャラの外・上・前。m、世界の向き）。
@@ -125,7 +127,19 @@ export const FISTS = {
 
 // ---------- キャラクターごとの数値（character.json の "pose"）で上書きする ----------
 // 例：{ "CLASP": { "curl": 0.2, "head": [0.06, 0, 0.03] } }。書いていない数値は標準の値のまま
-const TABLES = { CLASP, BREATH, LOOK, WAVE, PAT, KNEES, HAND_MOTIONS, LEAN_WAVE, FISTS, STROKE };
+// 両手を床につく（四つん這い。2026-11-29 先生）。手のひらは床に平らに、指先は前（少し内向き）、腕はほぼまっすぐ、ひじは少し後ろ・外へ
+export const FLOOR = {
+  at: [0.03, 0.2],           // 手のひらの中心：肩の真下の床から 外・前（m）。肩の真下（前 0.05）では、パープルの腕は床までより長く、ひじが約 45 度曲がった。
+                             // 腕がまっすぐになる所まで毎コマずらす作りは、肩が下りきる直前に手が 1 コマで 10 cm 前へ跳んだのでやめた
+  straight: 0.975,           // 腕は伸ばしきらない（肩から手首までを腕の長さのこの割合まで）。伸びきった腕では、手が床に着く直前にひじが 1 コマ 10 度曲がった
+  palmY: 0.014,              // 手のひらの中心の床からの高さ（m。手の厚みの半分くらい）
+  fingerIn: 0.25,            // 指先を少し内向きに（0＝まっすぐ前）
+  elbow: [-0.4, 0.0, -1.0],  // 肘を逃がす向き（右腕の値。外・後ろ＝ひじが少し曲がるときは後ろへ）
+  curl: 0.08,                // 指の曲げ（床に平らに置く）
+  pull: 0.15,                // 重ねた手を離す長さ（割合）
+};
+
+const TABLES = { CLASP, BREATH, LOOK, WAVE, PAT, KNEES, HAND_MOTIONS, LEAN_WAVE, FISTS, FLOOR, STROKE };
 const DEFAULTS = JSON.parse(JSON.stringify(TABLES));
 export function setPoseOverrides(over) {
   for (const [name, table] of Object.entries(TABLES)) {
@@ -334,6 +348,45 @@ function placeFists(B, root, w) {
   return aw;
 }
 
+// 両手を床につく（数値は上の FLOOR）。重ねた手を離してから、肩の真下の床へ。床はキャラクターの足もとの高さ（root の y）
+function placeOnFloor(B, root, w) {
+  const pw = smooth01(w / FLOOR.pull), aw = smooth01(w);
+  const rq = new THREE.Quaternion(); root.getWorldQuaternion(rq);
+  const floorY = root.getWorldPosition(new THREE.Vector3()).y;
+  const fwd = V3(0, 0, 1).applyQuaternion(rq), up = V3(0, 1, 0).applyQuaternion(rq);
+  for (const side of ['left', 'right']) {
+    const ua = B(side + 'UpperArm'), la = B(side + 'LowerArm'), hd = B(side + 'Hand');
+    if (!ua || !la || !hd) continue;
+    const m = side === 'left' ? 1 : -1;
+    pullOut(B, side, pw);
+    if (aw <= 0) continue;
+    ua.updateWorldMatrix(true, false);
+    const S = ua.getWorldPosition(new THREE.Vector3());
+    const out = V3(m, 0, 0).applyQuaternion(rq);
+    const palmC = S.clone().add(out.clone().multiplyScalar(FLOOR.at[0])).add(fwd.clone().multiplyScalar(FLOOR.at[1]));
+    palmC.y = floorY + FLOOR.palmY;
+    // 手の向き：手のひらは下（手の -Y を下へ）、指先は前を少し内へ。手の骨の決まり：右手は指先 -X、左手は +X
+    const fingers = fwd.clone().add(out.clone().multiplyScalar(-FLOOR.fingerIn)).projectOnPlane(up).normalize();
+    const X = side === 'right' ? fingers.clone().negate() : fingers.clone(), Y = up.clone(), Z = X.clone().cross(Y);
+    const handW = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
+    const palmOff = V3(side === 'right' ? -PALM.along : PALM.along, -PALM.down, 0).applyQuaternion(handW);
+    // 床が遠い間（体を倒している途中）は、腕を少し曲げたまま床の方へ伸ばす（手は床の少し上）
+    const wristT = palmC.sub(palmOff);
+    const maxR = (la.position.length() + hd.position.length()) * FLOOR.straight;
+    if (wristT.distanceTo(S) > maxR) wristT.sub(S).setLength(maxR).add(S);
+    const keep = hd.quaternion.clone();
+    armIK(B, side, wristT, aw, null, V3(...FLOOR.elbow), 0);
+    la.updateWorldMatrix(true, false);
+    const handLocal = la.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(handW);
+    const hw = smooth01((aw - 0.1) / 0.9);   // 手首は腕より少し遅れて向きを変える
+    const blended = keep.clone().slerp(handLocal, hw);
+    const tw = twistAbout(blended, V3(1, 0, 0), KNEES.forearmTwist * hw);   // ねじれは前腕に（手首が細くならないように）
+    la.quaternion.multiply(tw);
+    hd.quaternion.copy(tw.invert().multiply(blended));
+  }
+  return aw;
+}
+
 // 前かがみのまま手を振る（数値は上の LEAN_WAVE）
 function leanWave(B, root, w, t, side) {
   const ua = B(side + 'UpperArm'), la = B(side + 'LowerArm'), hd = B(side + 'Hand'), head = B('head');
@@ -415,6 +468,8 @@ export function applyPose(vrm, t, s) {
   const kneeAct = s.kneesW > 0 ? placeOnKnees(B, vrm.scene, s.kneesW) : 0;
   // 脇をしめて、軽く握った手を鎖骨のあたりでくっつける（fists_chest）
   const fistAct = s.fistsW > 0 ? placeFists(B, vrm.scene, s.fistsW) : 0;
+  // 両手を床につく（四つん這い）
+  const floorAct = s.floorW > 0 ? placeOnFloor(B, vrm.scene, s.floorW) : 0;
 
   // 首と頭：少しうつむき・かしげる。見回す
   const lookYaw = s.lookW * LOOK.yaw * Math.sin(s.lookP * Math.PI * 2);
@@ -458,6 +513,7 @@ export function applyPose(vrm, t, s) {
   // 指：ふだんはほとんど伸ばす。手を振るときは開く
   let curl = CLASP.curl + (KNEES.curl - CLASP.curl) * kneeAct;
   curl += (FISTS.curl - curl) * fistAct;
+  curl += (FLOOR.curl - curl) * floorAct;
   curlHand(B, 'right', curl * (1 - waveAct));
   curlHand(B, 'left', curl);
 }
