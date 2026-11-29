@@ -135,7 +135,7 @@ export function createMotion(vrm, camera, { getMotion = async () => null, emotio
     // 手をひざに置く動き（前かがみ）：VRMA の時刻に合わせて、手を置く重みを決める
     const hm = a && HAND_MOTIONS[a.name];
     // 手の形の動き（pose：knees＝ひざに置く、fists＝胸の前でグーをくっつける）
-    let kneesW = 0, fistsW = 0, floorW = 0, leanWaveW = 0, leanWaveSide = 'right';
+    let kneesW = 0, fistsW = 0, floorW = 0, chinW = 0, leanWaveW = 0, leanWaveSide = 'right';
     if (hm) {
       const [t0, t1, t2, t3] = hm.times, pt = player.clipTime;   // 動きの中の時刻（ポーズで保っている間は止まっている）
       // 直線で渡す（pose.js の側で、手を離す・置く段取りがなめらかにつなぐ。ここでもなめらかにすると途中が速くなりすぎた）
@@ -144,13 +144,14 @@ export function createMotion(vrm, camera, { getMotion = async () => null, emotio
       if (hm.pose === 'knees') kneesW = hw;
       if (hm.pose === 'fists') fistsW = hw;
       if (hm.pose === 'floor') floorW = hw;
+      if (hm.pose === 'chin') chinW = hw;
       // ひざに置いた手を挙げて手を振る（再生を始めてからの時間で。ポーズで保っている間も時間は進む）。止めると体と一緒に下ろす
       if (hm.wave) { leanWaveW = Math.min(lin((player.time - hm.wave.start) / hm.wave.rise), hw); leanWaveSide = hm.wave.side; }
     }
     // 頭をなでている間の小さな反応（手の方へかしげる・目を細める）。なめらかに入れて、なめらかに戻す
     strokeW += ((stroke.on ? 1 : 0) - strokeW) * (1 - Math.exp(-dt / Math.max(0.05, STROKE.fadeSec / 3)));
     strokeSide += (stroke.side - strokeSide) * (1 - Math.exp(-dt / 0.15));
-    applyPose(vrm, t, { lookW, lookP: idleP, waveW, patW: patByVRMA ? 0 : pw, patT: t - patAt, animW, blendShoulders, kneesW, fistsW, floorW, leanWaveW, leanWaveSide,
+    applyPose(vrm, t, { lookW, lookP: idleP, waveW, patW: patByVRMA ? 0 : pw, patT: t - patAt, animW, blendShoulders, kneesW, fistsW, floorW, chinW, leanWaveW, leanWaveSide,
       strokeW, strokeSide });
     // 胸の前でグーの間だけ、胸を左右から寄せる（脇をしめて胸を寄せる）
     // 四つん這い（両手を床につく）の間も同じように寄せる（2026-11-29 先生）

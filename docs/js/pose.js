@@ -94,6 +94,8 @@ export const HAND_MOTIONS = {
   lean_wave: { pose: 'knees', times: [0.0, 0.95, 1.1, 2.3], wave: { side: 'right', start: 1.3, rise: 1.2 } },   // rise 0.7 では手が速く回った
   // 四つん這い（2026-11-29 先生）：ひざを床へつき始めたら手を床へ伸ばし、四つん這いになった所（2.9 秒）で床につく。起き上がるときは 1.4 秒かけて手を戻す（0.6 秒では手首が 1 コマ 17 度回った）
   crawl: { pose: 'floor', times: [1.5, 2.9, 2.9, 4.3] },
+  // 女の子座りで、右手をあごの前で軽く握って前後に振る（2026-11-29 先生）。座り終わる少し前から手を上げ、止めると起き上がり始めに下ろす
+  sit_shake: { pose: 'chin', times: [1.8, 2.85, 2.85, 4.0] },   // 上げる・下ろすのを 0.85・0.75 秒にすると手首が 1 コマ 8〜9 度回った
 };
 
 // 前かがみのまま手を振る（lean_wave）：手のひらの中心を顔の横へ（頭の骨から、キャラの外・上・前。m、世界の向き）。
@@ -143,7 +145,24 @@ export const FLOOR = {
   bustSqueeze: 0.07,         // このポーズの間だけ、胸の先を左右から内へ押す量（m。springs.js の setBustSqueeze。胸の前でグーと同じ）
 };
 
-const TABLES = { CLASP, BREATH, LOOK, WAVE, PAT, KNEES, HAND_MOTIONS, LEAN_WAVE, FISTS, FLOOR, STROKE };
+// あごの前で軽く握って、前後に軽く振る（sit_shake。2026-11-29 先生：女の子座りから右手をあごの前で軽く握り、前後に軽くシェイク）
+export const CHIN = {
+  side: 'right',
+  at: [-0.008, 0, 0.12],      // こぶし（手のひらの中心）：頭の骨から、頭の向きで 外・上・前（m）。口の真ん中に重ねる（くちびるの前の面は頭の骨より約 0.09 前）。
+                              // 前 0.12 でこぶしがくちびるに触れる（約 0.2 cm 重なる）。外 −0.008 で こぶしの中心が口の真ん中（0 のままだと 0.8 cm 右にずれた）。
+                              // 2026-11-29 先生：グーの中心が口になるようにしっかり重ねる。前は口の前（外 0.02・下 0.01・前 0.14、すき間 2.5 cm）
+  fingers: [-0.25, 1, 0.15],  // 開いた手なら指先が向く向き（外・上・前。少し内・上・少し前）
+  palm: [-1, 0, -0.45],       // 手のひらが向く向き（外・上・前。内側・少しあごの方）
+  elbow: [-0.3, 0, 1],        // 肘を逃がす向き（右腕の値＝armIK の決まり。X − が外）。前・少し外へ（前腕を立てて胸の前から浮かせ、胸には軽く当たる）。
+                              // 下向き（脇をしめる [-0.3, -1, 0.2]）では前腕が胸に 2〜5 cm 食い込んだ
+  curl: 0.85,                 // 軽く握る
+  shake: 0.012,               // 前後に振る大きさ（m）。0.018 では手首が約 6 cm 動いた
+  shakeSpeed: 15,             // 振る速さ（rad/秒。約 2.4 往復/秒）
+  tip: 0.12,                  // 振るのに合わせて手首を少しうなずかせる（rad）
+  pull: 0.2,                  // 重ねた手を離す長さ（割合）
+};
+
+const TABLES = { CLASP, BREATH, LOOK, WAVE, PAT, KNEES, HAND_MOTIONS, LEAN_WAVE, FISTS, FLOOR, CHIN, STROKE };
 const DEFAULTS = JSON.parse(JSON.stringify(TABLES));
 export function setPoseOverrides(over) {
   for (const [name, table] of Object.entries(TABLES)) {
@@ -391,6 +410,45 @@ function placeOnFloor(B, root, w) {
   return aw;
 }
 
+// あごの前で軽く握って前後に振る（数値は上の CHIN）。重ねた手を離してから、こぶしをあごの前へ。振る大きさは手を上げきるにつれて増やす
+function chinShake(B, root, w, t) {
+  const side = CHIN.side;
+  const ua = B(side + 'UpperArm'), la = B(side + 'LowerArm'), hd = B(side + 'Hand'), head = B('head');
+  if (!ua || !la || !hd || !head) return 0;
+  const m = side === 'left' ? 1 : -1;   // 外の向き（右手は -X）
+  const pw = smooth01(w / CHIN.pull), aw = smooth01(w);
+  pullOut(B, side, pw);
+  if (aw <= 0) return 0;
+  // こぶしの位置・向きは頭の向きで決める（首をかしげても口に重なるように。2026-11-29 先生：グーの中心が口になるように）
+  head.updateWorldMatrix(true, false);
+  const rq = new THREE.Quaternion(); head.getWorldQuaternion(rq);
+  const local = (x, y, z) => V3(x * m, y, z).applyQuaternion(rq);
+  const fwd = V3(0, 0, 1).applyQuaternion(rq);
+  // 前後に振る：手全体を前後に、手首も少しうなずかせる（振る大きさは手を上げきるほど大きく）
+  const phase = Math.sin(t * CHIN.shakeSpeed) * smooth01((aw - 0.6) / 0.4);
+  const palmC = head.getWorldPosition(new THREE.Vector3()).add(local(...CHIN.at)).add(fwd.clone().multiplyScalar(CHIN.shake * phase));
+  const palmDir = local(...CHIN.palm).normalize();   // 表の値は「外＝＋」（手の左右によらない）
+  let fingers = local(...CHIN.fingers).projectOnPlane(palmDir).normalize();
+  // 手首のうなずき：体の横の軸（上 × 前）まわりに回し、こぶしの先を前後に倒す（前へ出るときは前へ倒れる）。
+  // 前は「指の向き × 手のひらの向き」の軸で回していて、それが体の前向きの軸になり、こぶしが左右に振れて見えた（2026-11-29 先生）
+  const nodAxis = V3(0, 1, 0).applyQuaternion(rq).cross(fwd).normalize();
+  fingers.applyAxisAngle(nodAxis, CHIN.tip * phase);
+  const pd = palmDir.clone().applyAxisAngle(nodAxis, CHIN.tip * phase);
+  // 手の骨の決まり：右手は指先 -X・親指 +Z・手のひら -Y、左手は X が逆
+  const X = side === 'right' ? fingers.clone().negate() : fingers.clone(), Y = pd.clone().negate(), Z = X.clone().cross(Y);
+  const handW = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
+  const palmOff = V3(side === 'right' ? -PALM.along : PALM.along, -PALM.down, 0).applyQuaternion(handW);
+  const keep = hd.quaternion.clone();
+  armIK(B, side, palmC.sub(palmOff), aw, null, V3(...CHIN.elbow), 0);
+  la.updateWorldMatrix(true, false);
+  const handLocal = la.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(handW);
+  const blended = keep.clone().slerp(handLocal, aw);
+  const tw = twistAbout(blended, V3(1, 0, 0), KNEES.forearmTwist * aw);   // ねじれは前腕に（手首が細くならないように）
+  la.quaternion.multiply(tw);
+  hd.quaternion.copy(tw.invert().multiply(blended));
+  return aw;
+}
+
 // 前かがみのまま手を振る（数値は上の LEAN_WAVE）
 function leanWave(B, root, w, t, side) {
   const ua = B(side + 'UpperArm'), la = B(side + 'LowerArm'), hd = B(side + 'Hand'), head = B('head');
@@ -513,11 +571,14 @@ export function applyPose(vrm, t, s) {
 
   // 前かがみのまま、ひざの手を挙げて手を振る（lean_wave。2026-11-21 先生）
   if (s.leanWaveW > 0) waveAct = Math.max(waveAct, leanWave(B, vrm.scene, s.leanWaveW, t, s.leanWaveSide || 'right'));
+  // 女の子座りで、あごの前で軽く握って前後に振る（sit_shake）
+  const chinAct = s.chinW > 0 ? chinShake(B, vrm.scene, s.chinW, t) : 0;
 
   // 指：ふだんはほとんど伸ばす。手を振るときは開く
   let curl = CLASP.curl + (KNEES.curl - CLASP.curl) * kneeAct;
   curl += (FISTS.curl - curl) * fistAct;
   curl += (FLOOR.curl - curl) * floorAct;
-  curlHand(B, 'right', curl * (1 - waveAct));
-  curlHand(B, 'left', curl);
+  const chinCurl = (c) => c + (CHIN.curl - c) * chinAct;   // 握る手だけ
+  curlHand(B, 'right', CHIN.side === 'right' ? chinCurl(curl * (1 - waveAct)) : curl * (1 - waveAct));
+  curlHand(B, 'left', CHIN.side === 'left' ? chinCurl(curl) : curl);
 }
