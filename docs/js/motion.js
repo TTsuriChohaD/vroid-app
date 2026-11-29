@@ -8,7 +8,7 @@
 //   5. 腕・肩・指（入れ替える骨）は、コードの姿勢から VRMA の角度へ重み w で近づける ＝ ② 切り替える
 //   6. 表情・まばたき・目線（③ 見る先だけ決める）→ vrm.update()
 import * as THREE from 'three';
-import { applyPose, LOOK, WAVE, PAT, HAND_MOTIONS, FISTS, STROKE } from './pose.js';
+import { applyPose, LOOK, WAVE, PAT, HAND_MOTIONS, FISTS, FLOOR, STROKE } from './pose.js';
 import { createPlayer } from './vrma.js';
 import { setBustSqueeze } from './springs.js';
 
@@ -153,7 +153,8 @@ export function createMotion(vrm, camera, { getMotion = async () => null, emotio
     applyPose(vrm, t, { lookW, lookP: idleP, waveW, patW: patByVRMA ? 0 : pw, patT: t - patAt, animW, blendShoulders, kneesW, fistsW, floorW, leanWaveW, leanWaveSide,
       strokeW, strokeSide });
     // 胸の前でグーの間だけ、胸を左右から寄せる（脇をしめて胸を寄せる）
-    setBustSqueeze(vrm, fistsW, FISTS.bustSqueeze);
+    // 四つん這い（両手を床につく）の間も同じように寄せる（2026-11-29 先生）
+    if (floorW > fistsW) setBustSqueeze(vrm, floorW, FLOOR.bustSqueeze); else setBustSqueeze(vrm, fistsW, FISTS.bustSqueeze);
 
     // 5. 腕・指は、コードの姿勢から VRMA へ切り替える（肩は腕を解く前に混ぜてある）
     if (a) for (const [b, q] of snap) if (REPLACE.test(b) && !isShoulder(b)) node(b).quaternion.slerp(q, a.w);

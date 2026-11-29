@@ -129,14 +129,18 @@ export const FISTS = {
 // 例：{ "CLASP": { "curl": 0.2, "head": [0.06, 0, 0.03] } }。書いていない数値は標準の値のまま
 // 両手を床につく（四つん這い。2026-11-29 先生）。手のひらは床に平らに、指先は前（少し内向き）、腕はほぼまっすぐ、ひじは少し後ろ・外へ
 export const FLOOR = {
-  at: [0.03, 0.2],           // 手のひらの中心：肩の真下の床から 外・前（m）。肩の真下（前 0.05）では、パープルの腕は床までより長く、ひじが約 45 度曲がった。
-                             // 腕がまっすぐになる所まで毎コマずらす作りは、肩が下りきる直前に手が 1 コマで 10 cm 前へ跳んだのでやめた
-  straight: 0.975,           // 腕は伸ばしきらない（肩から手首までを腕の長さのこの割合まで）。伸びきった腕では、手が床に着く直前にひじが 1 コマ 10 度曲がった
+  // 2026-11-29 先生：腕は胸の横を通す・ひじはまっすぐ・胸を寄せる。
+  // 手をつく所は、体（足もと）から見た床の一点に決める（体が倒れていく間も、その一点へ腕を伸ばす）。
+  // 前は肩の真下から決めていた（外 0.03・前 0.2、ひじ約 26 度）。肩から決めて腕がまっすぐになる所まで毎コマずらす作りは、
+  // 肩が下りきる直前に手が 1 コマで 10 cm 前へ跳んだのでやめた
+  spot: [0.06, 0.73],        // 手のひらの中心：足もとの真ん中から 外・前（m）。パープルの四つん這い（肩の高さ約 0.47 m）で腕がまっすぐになる所。体格が違うモデルでは変える
+  straight: 0.998,           // 腕の伸ばし具合（肩から手首まで、腕の長さのこの割合まで）。0.998 でひじの曲がり約 7 度
   palmY: 0.014,              // 手のひらの中心の床からの高さ（m。手の厚みの半分くらい）
-  fingerIn: 0.25,            // 指先を少し内向きに（0＝まっすぐ前）
-  elbow: [-0.4, 0.0, -1.0],  // 肘を逃がす向き（右腕の値。外・後ろ＝ひじが少し曲がるときは後ろへ）
+  fingerIn: 0.12,            // 指先を少し内向きに（0＝まっすぐ前）。手を内側につくので、0.25 では両手の指先が真ん中で重なった
+  elbow: [-0.4, 0.0, -1.0],  // 肘を逃がす向き（右腕の値。外・後ろ）
   curl: 0.08,                // 指の曲げ（床に平らに置く）
   pull: 0.15,                // 重ねた手を離す長さ（割合）
+  bustSqueeze: 0.07,         // このポーズの間だけ、胸の先を左右から内へ押す量（m。springs.js の setBustSqueeze。胸の前でグーと同じ）
 };
 
 const TABLES = { CLASP, BREATH, LOOK, WAVE, PAT, KNEES, HAND_MOTIONS, LEAN_WAVE, FISTS, FLOOR, STROKE };
@@ -363,14 +367,14 @@ function placeOnFloor(B, root, w) {
     ua.updateWorldMatrix(true, false);
     const S = ua.getWorldPosition(new THREE.Vector3());
     const out = V3(m, 0, 0).applyQuaternion(rq);
-    const palmC = S.clone().add(out.clone().multiplyScalar(FLOOR.at[0])).add(fwd.clone().multiplyScalar(FLOOR.at[1]));
+    const palmC = root.getWorldPosition(new THREE.Vector3()).add(out.clone().multiplyScalar(FLOOR.spot[0])).add(fwd.clone().multiplyScalar(FLOOR.spot[1]));
     palmC.y = floorY + FLOOR.palmY;
     // 手の向き：手のひらは下（手の -Y を下へ）、指先は前を少し内へ。手の骨の決まり：右手は指先 -X、左手は +X
     const fingers = fwd.clone().add(out.clone().multiplyScalar(-FLOOR.fingerIn)).projectOnPlane(up).normalize();
     const X = side === 'right' ? fingers.clone().negate() : fingers.clone(), Y = up.clone(), Z = X.clone().cross(Y);
     const handW = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
     const palmOff = V3(side === 'right' ? -PALM.along : PALM.along, -PALM.down, 0).applyQuaternion(handW);
-    // 床が遠い間（体を倒している途中）は、腕を少し曲げたまま床の方へ伸ばす（手は床の少し上）
+    // 床が遠い間（体を倒している途中）は、腕を伸ばしたまま床の一点の方へ向ける（手は床の少し上）
     const wristT = palmC.sub(palmOff);
     const maxR = (la.position.length() + hd.position.length()) * FLOOR.straight;
     if (wristT.distanceTo(S) > maxR) wristT.sub(S).setLength(maxR).add(S);
