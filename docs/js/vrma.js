@@ -76,6 +76,8 @@ export function createPlayer(vrm) {
   //   loop：止めるまで繰り返す。止める → 今の 1 回を最後まで再生してから戻る（途中で切れない）
   //   pose：holdAt 秒（なければ最後）の姿勢で止まって保つ。止める → 残り（holdAt から最後まで＝起き上がるなど）を再生してから戻る
   //         長さ 0 秒の VRMA（1 つの姿勢だけ）もこれで使える
+  //         loopFrom を付けると、保つ間は loopFrom〜holdAt の部分を繰り返す（2026-12-17 先生：女の子座りのまま体を上下させる）。
+  //         この部分は始めと終わりを同じ姿勢にしておく。止める → 今の所から holdAt まで、続けて最後まで（起き上がる）を再生する
   let cur = null;   // { tracks, bones, name, mode, holdAt, t, clipT, dur, endAt, releaseAt, frozen }
 
   // 自動で決める：長さほぼ 0 → pose、始めと終わりの姿勢が同じで短い → loop、それ以外 → once
@@ -93,7 +95,7 @@ export function createPlayer(vrm) {
   }
 
   // fade：待機の姿勢と混ぜる時間（秒）。なければ FADE_SEC。長さ 0 秒のポーズは、姿勢が大きく変わるので POSE_FADE_SEC
-  function play(vrmAnimation, name, { mode = 'auto', holdAt, fade } = {}) {
+  function play(vrmAnimation, name, { mode = 'auto', holdAt, fade, loopFrom } = {}) {
     stop();
     const clip = createVRMAnimationClip(vrmAnimation, vrm);
     const bones = new Set();
@@ -114,6 +116,7 @@ export function createPlayer(vrm) {
     cur = {
       tracks, bones, name, mode, dur, t: 0, clipT: 0,
       holdAt: mode === 'pose' ? Math.min(dur, holdAt ?? dur) : dur,
+      loopFrom: mode === 'pose' && loopFrom != null && loopFrom < Math.min(dur, holdAt ?? dur) - 0.05 ? Math.max(0, loopFrom) : null,
       endAt: mode === 'once' ? dur : Infinity,   // 最後の姿勢に着く時刻（ここから FADE_SEC で待機に戻る）
       releaseAt: null, frozen: null,
       fade: fade ?? (dur < 0.05 ? POSE_FADE_SEC : FADE_SEC),
@@ -149,7 +152,11 @@ export function createPlayer(vrm) {
     // 動きの中の時刻
     if (c.frozen != null) c.clipT = c.frozen;
     else if (c.mode === 'loop') c.clipT = c.t >= c.endAt ? c.dur : c.t % c.dur;
-    else if (c.mode === 'pose') c.clipT = c.releaseAt == null ? Math.min(c.t, c.holdAt) : Math.min(c.dur, c.releaseClip + (c.t - c.releaseAt));
+    else if (c.mode === 'pose') {
+      if (c.releaseAt != null) c.clipT = Math.min(c.dur, c.releaseClip + (c.t - c.releaseAt));
+      else if (c.loopFrom != null && c.t > c.loopFrom) c.clipT = c.loopFrom + (c.t - c.loopFrom) % (c.holdAt - c.loopFrom);   // 保つ間は一部分を繰り返す
+      else c.clipT = Math.min(c.t, c.holdAt);
+    }
     else c.clipT = Math.min(c.t, c.dur);
     // 今の時刻の値を、毎フレーム必ず骨（と表情・目線）に書く
     for (const x of c.tracks) x.binding.setValue(x.interp.evaluate(c.clipT), 0);

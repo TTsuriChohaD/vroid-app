@@ -339,7 +339,7 @@ async function startMotion(id, label) {
     menuMotion = null;
     for (let i = 0; i < 80 && motion.playing; i++) await new Promise((r) => setTimeout(r, 50));
   }
-  const mode = await motion.playMotion(id, { mode: c.type || 'auto', holdAt: c.holdAt, fade: c.fade });
+  const mode = await motion.playMotion(id, { mode: c.type || 'auto', holdAt: c.holdAt, fade: c.fade, loopFrom: c.loopFrom });
   if (!mode) { flash('動きが見つかりませんでした：' + id, true); return; }
   if (!c.type && typeof mode === 'string') seenMode.set(currentChar().motions.get(id), mode);
   // 動きの間の表情（motions.json の expression。例 { "ou": 0.7 }＝口を「う」、"happy"）。止めると戻す
