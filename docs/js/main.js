@@ -14,6 +14,7 @@ import { createLook } from './look.js';
 import { createLookPanel } from './lookpanel.js';
 import { createSpringTouch } from './springtouch.js';
 import { createAR, AR_SIZES } from './ar.js';
+import { createStereo } from './stereo.js';
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $('status');
@@ -42,6 +43,8 @@ const look = createLook(renderer, scene, camera);
 const lookPanel = createLookPanel($('lookBody'), look, { flash: (t, e) => flash(t, e) });
 look.setFpsElement($('fps'));
 lookPanel.onBuilt = (S) => { $('fps').hidden = !S.fps; };
+// 立体視（左右 2 画面。ゴーグル用・メガネ用。2026-12-18 先生）：stereo.js。調整パネルを開いている間は、ページの中で左右分割を見せる
+const stereo = createStereo({ renderer, camera, controls, look, fpsEl: $('fps'), flash: (t, e) => flash(t, e) });
 lookPanel.build();
 
 function resize() {
@@ -101,7 +104,7 @@ setupTouch({ canvas, camera, controls, getVrm: () => vrm, onTouch, onEmptyDouble
   onPress: (h, x, y) => { if (springTouch) springTouch.press(h, x, y); },
   onStrokeMove: (x, y) => { if (springTouch) springTouch.move(x, y); },
   onRelease: () => { if (springTouch) springTouch.release(); },
-  getMode: () => touchMode });
+  getMode: () => (stereo.active ? 'off' : touchMode) });   // 立体視の間は画面のタッチで反応しない（見つめる操作はこのあと）
 let springTouch = null;
 
 // 触れるモード／視点モード（上のボタン 1 つで切り替える。2026-11-24 先生：上に並べ、説明は出さない）。前に選んだ方を覚える
@@ -204,6 +207,7 @@ async function usePack(entries, { save }) {
   const next = await buildPack(entries);
   if (!next.chars.length) throw new Error('VRM が見つかりませんでした（<キャラクター>/models/ に .vrm を置いてください）');
   pack = next;
+  stereo.useFile(next.stereo);   // VroidApp/stereo.json（ブラウザに前回の値があればそちら）
   motionCache.clear();
   seenMode.clear();
   classifying = classifyAll(next);   // 動きの種類を先に調べておく（一覧を開いたときに分けて出せるように）
@@ -237,7 +241,7 @@ function fillOutfits() {
 }
 // 上のボタンで開く画面：同じボタンをもう一度押すと閉じる。ほかの画面は閉じる（2026-11-21 先生）
 // 画面は modal にしないので、開いたままでも上のボタンを押せる。キャラクターの所を触っても閉じる
-const PANELS = [['pick', 'pickDlg'], ['motionBtn', 'motionDlg'], ['lookBtn', 'lookDlg'], ['about', 'aboutDlg']];
+const PANELS = [['pick', 'pickDlg'], ['motionBtn', 'motionDlg'], ['lookBtn', 'lookDlg'], ['stereoBtn', 'stereoDlg'], ['about', 'aboutDlg']];
 function closePanels(except) {
   for (const [btn, dlg] of PANELS) if (dlg !== except && $(dlg).open) $(dlg).close();
 }
@@ -252,7 +256,14 @@ for (const [btn, dlg] of PANELS) {
   new MutationObserver(() => $(btn).setAttribute('aria-expanded', String($(dlg).open))).observe($(dlg), { attributes: true, attributeFilter: ['open'] });
 }
 // 見た目の調整パネルは、キャラクターを見ながら動かすので、画面を触っても閉じない
-canvas.addEventListener('pointerdown', () => { for (const [, dlg] of PANELS) if (dlg !== 'lookDlg' && $(dlg).open) $(dlg).close(); });
+canvas.addEventListener('pointerdown', () => { for (const [, dlg] of PANELS) if (dlg !== 'lookDlg' && dlg !== 'stereoDlg' && $(dlg).open) $(dlg).close(); });
+// 立体視の調整パネル：開いている間は左右分割を見せる（閉じると元の見え方に戻る。全画面で見ている間は閉じても続ける）
+stereo.attachPanel($('stereoBody'), () => $('stereoDlg').open);
+$('stereoBtn').addEventListener('click', () => togglePanel('stereoDlg', () => stereo.build()));
+new MutationObserver(() => {
+  if ($('stereoDlg').open) { if (!stereo.active) stereo.setMode('preview'); }
+  else if (stereo.mode === 'preview') stereo.setMode(null);
+}).observe($('stereoDlg'), { attributes: true, attributeFilter: ['open'] });
 $('lookBtn').addEventListener('click', () => togglePanel('lookDlg', () => lookPanel.build()));
 
 $('pick').addEventListener('click', () => {
@@ -451,7 +462,7 @@ async function loadFromPC() {
 window.vroidApp = {
   loadArrayBuffer, frameView, camera, controls, usePack, renderer, scene,
   get motion() { return motion; }, get pack() { return pack; }, get current() { return current; }, get vrm() { return vrm; },
-  get lastTouch() { return lastTouch; }, onTouch, look, get springTouch() { return springTouch; }, get ar() { return ar; },
+  get lastTouch() { return lastTouch; }, onTouch, look, get springTouch() { return springTouch; }, get ar() { return ar; }, stereo,
 };
 
 // ---------- AR（ar.js。2026-11-24 先生：立体視より先に AR） ----------
@@ -525,7 +536,7 @@ document.addEventListener('beforexrselect', (e) => {
 const clock = new THREE.Clock();
 renderer.setAnimationLoop((time, frame) => {
   const dt = Math.min(clock.getDelta(), 0.1);
-  if (ar.active) ar.update(frame); else controls.update();
+  if (ar.active) ar.update(frame); else if (!stereo.active) controls.update();
   if (springTouch && vrm) {
     springTouch.update(dt);   // 触れている間の力を揺れものに足し込む（vrm.update の前に）
     // 頭をなでている間の小さな反応：手が頭のどちら側か（キャラの左＝+1）
@@ -539,5 +550,6 @@ renderer.setAnimationLoop((time, frame) => {
   if (springTouch) springTouch.updateDebug();
   updateStopButton();
   if (ar.active) look.renderXR();   // AR：画面の効果は「確認・重さ」の設定で（立体視は使わない）
+  else if (stereo.active) stereo.render();   // 立体視：左右 2 画面（ゆがみ補正・背景の色）
   else look.render();   // 立体視・画面全体の効果があればここで（なければ今までと同じ描き方）
 });

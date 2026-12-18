@@ -100,6 +100,8 @@
   .icon[hidden] { display: none; }
   /* アイコンが 7 つ並んでも、幅 360 の画面で 1 行に収まるように（押しやすさのため大きさは 44 のまま、すき間を詰める） */
   @media (max-width: 400px) { .bar { gap: 4px; padding-left: 8px; padding-right: 8px; } }
+  /* 立体視のアイコンを足して 8 つ（AR が使える端末）になったので、幅 400 以下ではアイコンを 40 に・すき間 3 に（幅 360 で 1 行。2026-12-18） */
+  @media (max-width: 400px) { .bar { gap: 3px; } .bar .icon { width: 40px; height: 40px; } }
   .icon svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   svg .fill { fill: currentColor; stroke: none; }
   /* 動きのボタン：再生中は ■ にして目立たせる */
@@ -113,7 +115,7 @@
   /* AR の間は 3D の画面を隠すので、指はページに触れる。指を動かしてもブラウザが画面の移動として引き取らないように（なでる・揺れもの。2026-11-25） */
   html.ar, html.ar body { touch-action: none; }
   html.ar #stage, html.ar #intro { visibility: hidden; }
-  html.ar #modeBtn, html.ar #folderBtn { display: none; }   /* AR では使わない（かわりに「置き直す」「大きさ」を出す。7 つで 1 行に収める） */
+  html.ar #modeBtn, html.ar #folderBtn, html.ar #stereoBtn { display: none; }   /* AR では使わない（かわりに「置き直す」「大きさ」を出す。7 つで 1 行に収める） */
   #placeBtn, #sizeBtn { display: none; }
   html.ar #placeBtn, html.ar #sizeBtn { display: inline-flex; }
   /* 大きさ（AR の間だけ。押すたびに 実寸 → 半分 → 机の上）。アイコンの中に倍率の文字 */
@@ -133,22 +135,30 @@
   .sheet-head { display: flex; align-items: center; justify-content: space-between; position: sticky; top: -10px; background: inherit; z-index: 1; }
   .sheet-head h2 { margin: 0; font-size: 16px; }
   .btn.small { min-height: 34px; padding: 0 12px; font-size: 13px; }
-  #lookBody .presets select { width: 100%; margin: 6px 0; }
-  #lookBody .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
-  #lookBody .sec { border-top: 1px solid var(--line); padding: 4px 0; }
-  #lookBody summary { font-weight: 600; padding: 8px 0; cursor: pointer; }
-  #lookBody summary input { vertical-align: middle; width: 20px; height: 20px; }
-  #lookBody h4 { margin: 10px 0 2px; font-size: 13px; color: var(--sub); }
-  #lookBody .row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; margin: 6px 0; font-size: 13px; }
-  #lookBody .row input[type=range], #lookBody .row select { grid-column: 1 / -1; width: 100%; }
-  #lookBody .row.color input { grid-column: auto; width: 48px; height: 30px; padding: 0; border: none; background: none; }
-  #lookBody .row .val { color: var(--sub); font-variant-numeric: tabular-nums; }
-  #lookBody .toggle { display: block; margin: 8px 0; font-size: 13px; }
-  #lookBody .toggle input { width: 18px; height: 18px; vertical-align: middle; }
+  :is(#lookBody, #stereoBody) .presets select { width: 100%; margin: 6px 0; }
+  :is(#lookBody, #stereoBody) .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+  :is(#lookBody, #stereoBody) .sec { border-top: 1px solid var(--line); padding: 4px 0; }
+  :is(#lookBody, #stereoBody) summary { font-weight: 600; padding: 8px 0; cursor: pointer; }
+  :is(#lookBody, #stereoBody) summary input { vertical-align: middle; width: 20px; height: 20px; }
+  :is(#lookBody, #stereoBody) h4 { margin: 10px 0 2px; font-size: 13px; color: var(--sub); }
+  :is(#lookBody, #stereoBody) .row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; margin: 6px 0; font-size: 13px; }
+  :is(#lookBody, #stereoBody) .row input[type=range], :is(#lookBody, #stereoBody) .row select { grid-column: 1 / -1; width: 100%; }
+  :is(#lookBody, #stereoBody) .row.color input { grid-column: auto; width: 48px; height: 30px; padding: 0; border: none; background: none; }
+  :is(#lookBody, #stereoBody) .row .val { color: var(--sub); font-variant-numeric: tabular-nums; }
+  :is(#lookBody, #stereoBody) .toggle { display: block; margin: 8px 0; font-size: 13px; }
+  :is(#lookBody, #stereoBody) .toggle input { width: 18px; height: 18px; vertical-align: middle; }
   .hidden-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
   #fps { position: fixed; right: 10px; top: calc(max(10px, env(safe-area-inset-top)) + 54px); padding: 3px 8px; border-radius: 8px;
          background: var(--btn); color: var(--fg); font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
   #fps[hidden] { display: none; }
+  /* 立体視（2026-12-18）：全画面で見ている間は、ボタン・文字・パネルを全部隠す（ゴーグルの中で邪魔にならないように）。FPS は左右の目の同じ位置に */
+  html.stereo .bar, html.stereo #status, html.stereo #intro, html.stereo #fps, html.stereo dialog { display: none !important; }
+  html.stereo, html.stereo body { background: #000; }
+  .stereo-fps { position: fixed; top: 12px; transform: translateX(-50%); padding: 2px 8px; border-radius: 6px; background: #0008; color: #fff;
+                font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none; z-index: 30; }
+  .stereo-fps[hidden] { display: none; }
+  #stereoBody .note { margin: 6px 0 8px; font-size: 13px; color: var(--sub); }
+  body:has(#stereoDlg[open]) #status { bottom: auto; top: calc(max(10px, env(safe-area-inset-top)) + 100px); z-index: 11; }
   body:has(#lookDlg[open]) #status { bottom: auto; top: calc(max(10px, env(safe-area-inset-top)) + 100px); z-index: 11; }   /* パネルに重ならないよう上に */
   /* 動きの一覧 */
   #motionList h3 { font-size: 14px; color: var(--sub); margin: 12px 0 6px; font-weight: normal; }
@@ -193,6 +203,10 @@
     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg>
   </button>
   <!-- AR：カメラの映像の上に置く（AR が使える端末だけ出す。2026-11-24） -->
+  <!-- 立体視（左右 2 画面。スマホを入れる VR ゴーグル用。2026-12-18） -->
+  <button class="icon" id="stereoBtn" type="button" title="立体視（ゴーグル）" aria-label="立体視（ゴーグル）">
+    <svg viewBox="0 0 24 24"><path d="M3 8.5h18v8a1.5 1.5 0 0 1-1.5 1.5h-4.2l-2-2.6a1.6 1.6 0 0 0-2.6 0l-2 2.6H4.5A1.5 1.5 0 0 1 3 16.5z"/><circle cx="8" cy="12.6" r="1.8"/><circle cx="16" cy="12.6" r="1.8"/></svg>
+  </button>
   <button class="icon" id="arBtn" type="button" hidden title="AR（カメラの映像の上に置く）" aria-label="AR（カメラの映像の上に置く）">
     <svg viewBox="0 0 24 24"><path d="M12 3l7.5 4.2v8.6L12 20l-7.5-4.2V7.2z"/><path d="M12 11.6l7.5-4.4M12 11.6L4.5 7.2M12 11.6V20"/></svg>
   </button>
@@ -234,6 +248,12 @@
 </dialog>
 <div id="fps" hidden></div>
 
+<!-- 立体視の調整：画面の下半分に出し、上半分で左右分割の見え方を見ながら動かす（2026-12-18） -->
+<dialog id="stereoDlg" class="panel sheet">
+  <div class="sheet-head"><h2>立体視（ゴーグル）</h2><form method="dialog"><button class="btn small">閉じる</button></form></div>
+  <div id="stereoBody"></div>
+</dialog>
+
 <dialog id="aboutDlg" class="panel">
   <h2>このページについて</h2>
   <ul>
@@ -263,19 +283,20 @@
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/",
   "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.1.0/lib/three-vrm.module.js",
   "@pixiv/three-vrm-animation": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm-animation@3.1.0/lib/three-vrm-animation.module.js",
-  "./js/ar.js": "./js/ar.js?v=20261217a",
-  "./js/look.js": "./js/look.js?v=20261217a",
-  "./js/lookpanel.js": "./js/lookpanel.js?v=20261217a",
-  "./js/motion.js": "./js/motion.js?v=20261217a",
-  "./js/pack.js": "./js/pack.js?v=20261217a",
-  "./js/pose.js": "./js/pose.js?v=20261217a",
-  "./js/springs.js": "./js/springs.js?v=20261217a",
-  "./js/springtouch.js": "./js/springtouch.js?v=20261217a",
-  "./js/store.js": "./js/store.js?v=20261217a",
-  "./js/touch.js": "./js/touch.js?v=20261217a",
-  "./js/vrma.js": "./js/vrma.js?v=20261217a"
+  "./js/ar.js": "./js/ar.js?v=20261218b",
+  "./js/stereo.js": "./js/stereo.js?v=20261218b",
+  "./js/look.js": "./js/look.js?v=20261218b",
+  "./js/lookpanel.js": "./js/lookpanel.js?v=20261218b",
+  "./js/motion.js": "./js/motion.js?v=20261218b",
+  "./js/pack.js": "./js/pack.js?v=20261218b",
+  "./js/pose.js": "./js/pose.js?v=20261218b",
+  "./js/springs.js": "./js/springs.js?v=20261218b",
+  "./js/springtouch.js": "./js/springtouch.js?v=20261218b",
+  "./js/store.js": "./js/store.js?v=20261218b",
+  "./js/touch.js": "./js/touch.js?v=20261218b",
+  "./js/vrma.js": "./js/vrma.js?v=20261218b"
 } }
 </script>
-<script type="module" src="js/main.js?v=20261217a"></script>
+<script type="module" src="js/main.js?v=20261218b"></script>
 </body>
 </html>

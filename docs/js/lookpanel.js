@@ -163,9 +163,7 @@ export function createLookPanel(root, look, { flash = () => {} } = {}) {
     root.append(section('確認・重さ', null, null, openState['確認・重さ'],
       toggle('FPS を表示', () => S.fps, (v) => { S.fps = v; }),
       toggle('揺れものの補助表示（当たり判定の球・揺れものの点。触れている所は橙）', () => S.springDebug, (v) => { S.springDebug = v; }),
-      toggle('立体視（確かめ用：画面を左右に分ける）', () => S.stereo.on, (v) => { S.stereo.on = v; }),
-      toggle('立体視のときは効果を軽く（ブルームを切る・にじみを半分の細かさで）', () => S.stereo.lite, (v) => { S.stereo.lite = v; }),
-      slider('目の間隔（m）', () => S.stereo.eyeSep, (v) => { S.stereo.eyeSep = v; }, 0.02, 0.1, 0.001),
+      // 確かめ用の立体視は、立体視の調整パネル（stereo.js）に置き換えた（2026-12-18）
       toggle('AR でも画面の効果をかける（ブルーム・色の仕上げ。画面の効果が入のとき）', () => S.ar.post, (v) => { S.ar.post = v; }),
       toggle('AR のときは効果を軽く（にじみを半分の細かさで）', () => S.ar.lite, (v) => { S.ar.lite = v; }),
       (() => {

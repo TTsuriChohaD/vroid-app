@@ -91,8 +91,16 @@ export async function buildPack(files) {
       springs: conf.springs || null });        // 揺れものの当たり判定（springs.js の SPRINGS を上書き）
   }
 
+  // 立体視の設定（stereo.json。VroidApp/ の一番上、キャラクター共通。立体視の調整パネルの「書き出す」で作る。なくてもよい）
+  let stereo = null;
+  const stereoBlob = byPath.get('stereo.json');
+  if (stereoBlob) {
+    try { stereo = JSON.parse(await stereoBlob.text()); }
+    catch (e) { throw new Error('stereo.json の書き方に誤りがあります（' + e.message + '）'); }
+  }
+
   const total = files.reduce((s, f) => s + f.blob.size, 0);
-  return { chars, byPath, total, count: files.length };
+  return { chars, byPath, total, count: files.length, stereo };
 
   // motions.json（動きの名前 → { name, type, holdAt, menu }）。なければ空
   async function readMotionConf(dirPrefix, who) {

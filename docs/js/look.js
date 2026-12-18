@@ -72,10 +72,15 @@ function dirFrom(az, el) {
 
 // 最後の仕上げ：キャラクター（＋にじみ）に露出・色の仕上げ・彩度・コントラストをかけ、にじみは背景の上に足す。透明な所は透明のまま
 const FINISH = {
-  uniforms: { tScene: { value: null }, tBloom: { value: null }, bloomOn: { value: 0 }, gradeOn: { value: 1 }, saturation: { value: 1 }, contrast: { value: 1 } },
+  uniforms: { tScene: { value: null }, tBloom: { value: null }, bloomOn: { value: 0 }, gradeOn: { value: 1 }, saturation: { value: 1 }, contrast: { value: 1 },
+    // 立体視（ゴーグル）のときだけ使う：レンズのゆがみの逆補正（たる型）と、背景の色で塗る（2026-12-18）
+    distortOn: { value: 0 }, k1: { value: 0 }, k2: { value: 0 }, lensScale: { value: 1 }, lensCenter: { value: new THREE.Vector2() }, aspect: { value: 1 },
+    bgOn: { value: 0 }, bgColor: { value: new THREE.Color(0, 0, 0) } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: `
     uniform sampler2D tScene; uniform sampler2D tBloom; uniform float bloomOn; uniform float gradeOn; uniform float saturation; uniform float contrast;
+    uniform float distortOn; uniform float k1; uniform float k2; uniform float lensScale; uniform vec2 lensCenter; uniform float aspect;
+    uniform float bgOn; uniform vec3 bgColor;
     varying vec2 vUv;
     vec3 toDisplay(vec3 lin){ return clamp(sRGBTransferOETF(vec4(toneMapping(lin), 1.0)).rgb, 0.0, 1.0); }
     vec3 grade(vec3 c){
@@ -83,13 +88,23 @@ const FINISH = {
       return clamp(c, 0.0, 1.0);
     }
     void main(){
-      vec4 s = texture2D(tScene, vUv);
-      vec3 b = bloomOn > 0.5 ? texture2D(tBloom, vUv).rgb : vec3(0.0);
+      vec2 uv = vUv;
+      if (distortOn > 0.5) {
+        // 片目の画面の中心（レンズの中心）からの距離で、外ほど遠くの絵を持ってくる＝たる型に縮める（レンズの糸巻き型のゆがみを打ち消す）
+        vec2 p = vUv - 0.5; p.x *= aspect; p -= lensCenter;
+        vec2 q = p * 2.0; float r2 = dot(q, q);
+        q *= (1.0 + k1 * r2 + k2 * r2 * r2) / lensScale;
+        p = q * 0.5 + lensCenter; p.x /= aspect; uv = p + 0.5;
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+      }
+      vec4 s = texture2D(tScene, uv);
+      vec3 b = bloomOn > 0.5 ? texture2D(tBloom, uv).rgb : vec3(0.0);
       float a = clamp(s.a, 0.0, 1.0);
       vec3 col = a > 0.0001 ? s.rgb / a : vec3(0.0);
       vec3 body = grade(toDisplay(col + b)) * a;     // キャラクター（にじみも重ねる）
       vec3 glow = toDisplay(b) * (1.0 - a);           // キャラクターの外のにじみ（背景の上に足す）
-      gl_FragColor = vec4(body + glow, a);
+      if (bgOn > 0.5) gl_FragColor = vec4(body + glow + bgColor * (1.0 - a), 1.0);   // 背景の色の上に重ねる（立体視）
+      else gl_FragColor = vec4(body + glow, a);
     }`,
 };
 
@@ -213,6 +228,44 @@ export function createLook(renderer, scene, camera) {
     fpsTick((S.stereo.on ? '（立体視）' : '') + (S.post.on ? '' : '・効果なし'));
   }
 
+  // 立体視（ゴーグル・メガネ。2026-12-18 先生）：左右の目のカメラで片目ずつ別の画面に描き（画面の効果も片目ずつ）、
+  // 仕上げのときにレンズのゆがみの逆補正をかけ、背景の色で塗って、画面の左右に置く。
+  // o：{ camL, camR, lens: { on, k1, k2, scale, cx, cy }（cx は画面の真ん中の方へ。片目の高さを 1 とした長さ）, bg: '#rrggbb',
+  //      lite（ブルームを切る）, noPost（画面の効果を全部切る）, resolution（片目の絵の細かさ 1・0.75・0.5） }
+  function renderStereo(o) {
+    const P0 = S.post, U = finishMat.uniforms;
+    const P = o.noPost ? { ...P0, on: false } : P0;
+    const size = renderer.getSize(new THREE.Vector2()), W = size.x, H = size.y, half = Math.floor(W / 2);
+    const pr = renderer.getPixelRatio() * (o.resolution || 1);
+    const keepTone = renderer.toneMapping, keepExp = renderer.toneMappingExposure;
+    renderer.setScissorTest(true);
+    for (const [cam, vx, vw, side] of [[o.camL, 0, half, 1], [o.camR, half, W - half, -1]]) {
+      ensureSize(Math.max(1, Math.round(vw * pr)), Math.max(1, Math.round(H * pr)), !!o.lite);
+      renderer.setRenderTarget(sceneRT);
+      renderer.setClearColor(0x000000, 0); renderer.clear();
+      renderer.render(scene, cam);
+      const bOn = P.on && P.bloom.on && !o.lite;
+      if (bOn) bloom.render(renderer, null, sceneRT, 0, false);
+      U.tScene.value = sceneRT.texture; U.tBloom.value = bloom.renderTargetsHorizontal[0].texture; U.bloomOn.value = bOn ? 1 : 0;
+      U.gradeOn.value = P.on && P.grade.on ? 1 : 0;
+      const L = o.lens || {};
+      U.distortOn.value = L.on ? 1 : 0; U.k1.value = L.k1 || 0; U.k2.value = L.k2 || 0; U.lensScale.value = L.scale || 1;
+      U.lensCenter.value.set((L.cx || 0) * side, L.cy || 0); U.aspect.value = vw / H;
+      U.bgOn.value = 1; U.bgColor.value.set(o.bg || '#000000').convertLinearToSRGB();   // 仕上げは画面の色（sRGB）で重ねるので、three が直線の色に直した分を戻す
+      // 画面の効果を切っているときも、仕上げで色の形（sRGB）にするため、トーンマッピングは「そのまま（1 倍）」にしておく
+      if (!P.on) { renderer.toneMapping = THREE.LinearToneMapping; renderer.toneMappingExposure = 1; }
+      renderer.setRenderTarget(null);
+      renderer.setViewport(vx, 0, vw, H); renderer.setScissor(vx, 0, vw, H);
+      finish.render(renderer);
+      renderer.toneMapping = keepTone; renderer.toneMappingExposure = keepExp;
+    }
+    // ふだんの描き方に戻す
+    U.distortOn.value = 0; U.bgOn.value = 0; U.gradeOn.value = P0.grade.on ? 1 : 0;
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, W, H);
+    fpsTick('（立体視' + (P.on && !o.lite ? '' : '・効果軽く') + '）');
+  }
+
   // AR のとき（2026-11-25 先生：AR の見た目と重さ）。three は AR の間、描くときに自動で AR のカメラに切り替えるので、
   // 後処理（別の画面に描く → にじみ → 仕上げを AR の画面へ）の間だけ切り替えを止め、AR のカメラ（1 枚目）を直接使う。
   // AR のカメラは台（rig）に載っていて、three が台の位置を掛けた matrixWorld を作るので、描くときに作り直させない
@@ -251,7 +304,7 @@ export function createLook(renderer, scene, camera) {
   }
 
   return {
-    attach, render, renderXR, applyAll,
+    attach, render, renderXR, renderStereo, applyAll,
     get settings() { return S; },
     set settings(v) { S = mergeLook(v); applyAll(); },
     setFpsElement(el) { fpsEl = el; },
@@ -277,5 +330,6 @@ export function mergeLook(v) {
     }
   };
   deep(out, v || {});
+  out.stereo.on = false;   // 確かめ用の立体視は立体視のパネル（stereo.js）に置き換えた。前に入れたままの設定でも左右に分けない（2026-12-18）
   return out;
 }
