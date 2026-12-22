@@ -17,6 +17,7 @@ touch.json
 motions.json
 look.json
 stereo.json
+backgrounds/
 
 # OS・エディタ
 Thumbs.db

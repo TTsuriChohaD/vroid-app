@@ -5,7 +5,9 @@
 // 2 回目（2026-12-22）：頭の動き（端末の向き＝deviceorientation。Generic Sensor の RelativeOrientationSensor は仕様が「今ある利用のため」とし、
 //   新しく作るなら Device Orientation を勧めているので使わない）と正面の合わせ直し（始めてから決めた秒数の間は向いている方を正面にし続ける・
 //   キー・足もとの印を見つめる・パネルのボタン）。センサーがないとき（PC・調整中の画面）は、指やマウスで見回す。
-// このあと：背景（床・背面カメラ）→ 見つめて反応・キー・重さ（CLAUDE.md「5.」の計画）。
+// 3 回目（2026-12-22）：背景に 360 度の画像（VroidApp/backgrounds/ の横：縦 ＝ 2：1 の画像。背面カメラはゴーグルで隠れるのでやめた）。
+//   画像は仕上げ（look.js の FINISH）で、片目のカメラの向きから読んで、キャラクターの後ろに敷く（ずっと遠くの景色。色の調整はかからない）。
+// このあと：見つめて反応・キー・重さ（CLAUDE.md「5.」の計画）。
 // 設定ファイル stereo.json は VroidApp/ の一番上（キャラクター共通。ゴーグルとスマホの組み合わせで決まる値）。前回の値はブラウザに覚える
 import * as THREE from 'three';
 
@@ -29,8 +31,10 @@ export const STEREO_PROFILES = {
     autoRecenter: 3,    // 始めてからこの秒数の間は、向いている方を正面にし続ける（ゴーグルに入れる間。−1＝しない、0＝始めた瞬間だけ）
     floorMark: true,    // 下を向くと足もとに印が出て、見つめると、そのとき向いている方が正面になる
     markDwell: 1.5,     // 印を見つめる時間（秒）
+    background: 'color', // 背景：color（単色）／pano（360 度の画像）
+    pano: { name: '', yaw: 0, bright: 1 },   // 360 度の画像：名前（backgrounds/ のファイル名、拡張子なし）・向き（度、＋で景色が右から回ってくる）・明るさ
     // このあとで使う（今は画面に出さない）
-    background: 'color', gaze: { on: true, dwell: 1.5 },
+    gaze: { on: true, dwell: 1.5 },
   },
   glasses: {
     name: 'メガネ用（試し）',
@@ -38,7 +42,7 @@ export const STEREO_PROFILES = {
     lens: { on: false, k1: 0, k2: 0, scale: 1, cx: 0, cy: 0 },
     bg: '#000000',      // メガネでは黒が透けて、現実の景色に浮かんで見える
     post: 'lite', resolution: 1, fps: false,
-    headTracking: false, autoRecenter: 0, floorMark: false, markDwell: 1.5, background: 'color', sbs: 'half', gaze: { on: false, dwell: 1.5 },
+    headTracking: false, autoRecenter: 0, floorMark: false, markDwell: 1.5, background: 'color', pano: { name: '', yaw: 0, bright: 1 }, sbs: 'half', gaze: { on: false, dwell: 1.5 },
   },
 };
 export const STEREO_BASE = { profile: 'goggle', profiles: clone(STEREO_PROFILES) };
@@ -108,6 +112,45 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
       saved = null;
     }
     onModeChange(mode, was);
+  }
+
+  // ---------- 背景の 360 度の画像 ----------
+  // backgrounds：[{ name, blob }]（フォルダの backgrounds/ と、パネルで試しに選んだ画像）。使う 1 枚だけ画面の絵（テクスチャ）にする
+  let backgrounds = [], panoTex = null, panoFor = null, panoLoading = null;
+  const PANO_MAX = 4096;   // 横の画素の上限（スマホの重さ・メモリのため。大きい画像は縮める）
+  function panoEntry() {
+    const p = P();
+    if (p.background !== 'pano' || !backgrounds.length) return null;
+    return backgrounds.find((b) => b.name === p.pano.name) || backgrounds[0];
+  }
+  async function makeTex(entry) {
+    const bmp = await createImageBitmap(entry.blob);
+    const k = Math.min(1, PANO_MAX / bmp.width, (PANO_MAX / 2) / bmp.height);
+    const c = document.createElement('canvas');
+    c.width = Math.max(2, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    if (bmp.close) bmp.close();
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.NoColorSpace;   // 仕上げは画面の色（sRGB）のまま重ねるので、色を直さずに読む
+    t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter;   // 左右のつなぎ目に線が出ないよう、縮小版は作らない
+    t.wrapS = THREE.RepeatWrapping;
+    return { t, w: c.width, h: c.height, ratio: bmp.width / bmp.height };
+  }
+  function currentPano() {
+    const e = panoEntry();
+    if (!e) return null;
+    if (panoFor === e && panoTex) return panoTex.t;
+    if (!panoLoading || panoLoading.e !== e) {
+      const job = { e };
+      job.p = makeTex(e).then((r) => {
+        if (panoLoading !== job) { r.t.dispose(); return; }
+        if (panoTex) panoTex.t.dispose();
+        panoTex = r; panoFor = e; panoLoading = null;
+        if (Math.abs(r.ratio - 2) > 0.1) say('この画像は横：縦が 2：1 ではないので、ゆがんで見えます（' + e.name + '）', 3);
+      }).catch((err) => { console.warn(err); if (panoLoading === job) panoLoading = null; say('画像を読めませんでした：' + e.name, 3); backgrounds = backgrounds.filter((b) => b !== e); build(); });
+      panoLoading = job;
+    }
+    return panoFor === e && panoTex ? panoTex.t : null;   // 読み終わるまでは単色
   }
 
   // ---------- 頭の動き ----------
@@ -213,7 +256,9 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
     placeCamera();
     sc.eyeSep = p.eyeSep;
     sc.update(camera);
+    const tex = currentPano();
     look.renderStereo({ camL: sc.cameraL, camR: sc.cameraR, lens: p.lens, bg: p.bg,
+      pano: tex ? { tex, yaw: p.pano.yaw, bright: p.pano.bright } : null,
       lite: p.post !== 'on', noPost: p.post === 'off', resolution: p.resolution });
   }
 
@@ -345,7 +390,17 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
         slider('レンズの中心・縦（＋で上へ）', () => p.lens.cy, (v) => { p.lens.cy = v; }, -0.2, 0.2, 0.005),
       ),
       section('背景',
-        colorRow('背景の色', () => p.bg, (v) => { p.bg = v; }),
+        choice('背景の種類', [['color', '単色'], ['pano', '360 度の画像']], () => p.background, (v) => { p.background = v; }),
+        ...(p.background === 'pano' ? [
+          backgrounds.length
+            ? choice('画像', backgrounds.map((b) => [b.name, b.name + (b.temp ? '（試し）' : '')]), () => (panoEntry() || {}).name || '', (v) => { p.pano.name = v; })
+            : el('p', { class: 'note' }, '画像がありません。VroidApp/backgrounds/ に 360 度の画像（横：縦 ＝ 2：1 の JPG・PNG・WebP）を置いてフォルダを選び直すか、下の「画像を試す」で選んでください。'),
+          slider('向き（度）', () => p.pano.yaw, (v) => { p.pano.yaw = v; }, -180, 180, 1),
+          slider('明るさ', () => p.pano.bright, (v) => { p.pano.bright = v; }, 0.2, 1.5, 0.01),
+          el('div', { class: 'btns' }, el('label', { class: 'btn small' }, '画像を試す（保存しない）', el('input', { type: 'file', accept: 'image/*', class: 'hidden-file', onchange: tryImage }))),
+          el('p', { class: 'note' }, '360 度の画像は、ずっと遠くの景色として後ろに敷きます（立体に見えるのはキャラクターだけ）。読み込むまでの間と、画像がないときは下の色になります。'),
+        ] : []),
+        colorRow(p.background === 'pano' ? '画像がないときの色' : '背景の色', () => p.bg, (v) => { p.bg = v; }),
       ),
       section('重さ',
         choice('画面の効果', [['on', '入（見た目の調整のまま）'], ['lite', '軽く（ブルームを切る）'], ['off', '切']], () => p.post, (v) => { p.post = v; }),
@@ -353,6 +408,15 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
         toggle('FPS を表示（ゴーグルの中、左右の目に）', () => p.fps, (v) => { p.fps = v; }),
       ),
     );
+  }
+
+  // パネルで画像を 1 枚選んで試す（ブラウザには保存しない。続けて使うなら VroidApp/backgrounds/ に置く）
+  function tryImage(e) {
+    const f = e.target.files && e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    const name = f.name.replace(/\.[^.]+$/, '');
+    backgrounds = backgrounds.filter((b) => !(b.temp && b.name === name)).concat([{ name, blob: f, temp: true }]);
+    P().pano.name = name; save(); build();
   }
 
   function exportJson() {
@@ -375,6 +439,14 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
     render, setMode, enterView, exitView, build, recenter,
     attachPanel(bodyEl, isOpen) { body = bodyEl; panelOpen = isOpen; build(); },
     // フォルダの stereo.json（ブラウザに前回の値があるときは、そちらを使う。look.json と同じ決まり）
+    // フォルダの backgrounds/ の画像（試しに選んだ画像は残す）
+    setBackgrounds(list) {
+      backgrounds = (list || []).filter((b) => b.blob).concat(backgrounds.filter((b) => b.temp));
+      panoFor = null; if (panoTex) { panoTex.t.dispose(); panoTex = null; } panoLoading = null;
+      build();
+    },
+    get backgrounds() { return backgrounds.map((b) => b.name); },
+    get panoReady() { return !!(panoTex && panoFor === panoEntry()); },
     useFile(conf) { if (!conf || fromBrowser) return; S = mergeStereo(conf); build(); },
     get active() { return !!mode; }, get mode() { return mode; },
     get settings() { return S; },

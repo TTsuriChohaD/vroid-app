@@ -7,7 +7,9 @@
 // │   ├─ voices/lines.json と *.wav
 // │   ├─ motions/*.vrma
 // │   └─ touch.json
-// └─ common/motions/*.vrma      ← 全員で使う動き
+// ├─ common/motions/*.vrma      ← 全員で使う動き
+// ├─ backgrounds/*.jpg・png・webp ← 立体視の背景にする 360 度の画像（横：縦 ＝ 2：1、2026-12-22）
+// └─ stereo.json                ← 立体視の設定
 //
 // character.json の例：
 // { "name": "ライトブルー",
@@ -27,6 +29,7 @@
 // character.json がなければ、models/ の .vrm を全部、衣装として並べる。
 
 const COMMON = 'common';
+const BACKGROUNDS = 'backgrounds';
 
 // files：[{ path, blob }]（path は "VroidApp/lightblue/models/winter.vrm" のような道すじ）
 export async function buildPack(files) {
@@ -44,7 +47,7 @@ export async function buildPack(files) {
   const paths = [...byPath.keys()];
   const flat = paths.some((p) => p === 'character.json' || p.startsWith('models/'));
   const rootName = dropRoot ? [...roots][0] : 'character';
-  const charDirs = flat ? [''] : [...new Set(paths.filter((p) => p.includes('/')).map((p) => p.split('/')[0]))].filter((d) => d !== COMMON);
+  const charDirs = flat ? [''] : [...new Set(paths.filter((p) => p.includes('/')).map((p) => p.split('/')[0]))].filter((d) => d !== COMMON && d !== BACKGROUNDS);
 
   const commonMotions = flat ? [] : motionsIn(COMMON + '/motions/');
   const commonConf = flat ? {} : await readMotionConf(COMMON + '/motions/', COMMON);
@@ -99,8 +102,12 @@ export async function buildPack(files) {
     catch (e) { throw new Error('stereo.json の書き方に誤りがあります（' + e.message + '）'); }
   }
 
+  // 立体視の背景（360 度の画像）。名前（拡張子なし）と道すじ
+  const backgrounds = flat ? [] : paths.filter((p) => p.startsWith(BACKGROUNDS + '/') && /\.(jpe?g|png|webp)$/i.test(p) && !p.slice(BACKGROUNDS.length + 1).includes('/'))
+    .sort().map((p) => ({ name: p.slice(BACKGROUNDS.length + 1).replace(/\.[^.]+$/, ''), path: p }));
+
   const total = files.reduce((s, f) => s + f.blob.size, 0);
-  return { chars, byPath, total, count: files.length, stereo };
+  return { chars, byPath, total, count: files.length, stereo, backgrounds };
 
   // motions.json（動きの名前 → { name, type, holdAt, menu }）。なければ空
   async function readMotionConf(dirPrefix, who) {

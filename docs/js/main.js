@@ -208,6 +208,7 @@ async function usePack(entries, { save }) {
   if (!next.chars.length) throw new Error('VRM が見つかりませんでした（<キャラクター>/models/ に .vrm を置いてください）');
   pack = next;
   stereo.useFile(next.stereo);   // VroidApp/stereo.json（ブラウザに前回の値があればそちら）
+  stereo.setBackgrounds((next.backgrounds || []).map((b) => ({ name: b.name, blob: next.byPath.get(b.path) })));   // VroidApp/backgrounds/ の 360 度の画像
   motionCache.clear();
   seenMode.clear();
   classifying = classifyAll(next);   // 動きの種類を先に調べておく（一覧を開いたときに分けて出せるように）
