@@ -12,6 +12,7 @@
 // 設定ファイル stereo.json は VroidApp/ の一番上（キャラクター共通。ゴーグルとスマホの組み合わせで決まる値）。前回の値はブラウザに覚える
 import * as THREE from 'three';
 import { regionFromSkin, regionAt } from './touch.js';
+import { createGazePick } from './gazepick.js';
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
@@ -226,10 +227,11 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
 
   // ---------- 見つめて反応 ----------
   // 視界の真ん中（両目のあいだ）から前へ線を出し、キャラクターに当たった所の部位（肌の骨で見分ける）を gaze.dwell 秒見つめ続けたら、タッチと同じ反応。
-  // 線を当てるのは重いので、1 秒に 10 回だけ。体の骨の近くを通らないときは当てない
+  // 線を当てるのは 1 秒に 10 回だけ。体の骨の近くを通らないときは当てない。
+  // 当てる計算は gazepick.js（three の Raycaster は体が動く模型では重く、スマホでカクカクした。2026-12-22 先生）
   const GAZE_HZ = 10, NEAR = 0.3;   // 骨から NEAR m より遠くを通る線は当てない
   const GAZE_SEGS = [['hips', 'head'], ['head', '@top'], ['leftUpperArm', 'leftHand'], ['rightUpperArm', 'rightHand'], ['hips', 'leftFoot'], ['hips', 'rightFoot']];
-  const ray = new THREE.Raycaster(); ray.far = 20;
+  let picker = null;
   const gOrigin = new THREE.Vector3(), gDir = new THREE.Vector3();
   let gaze = null, gazeT = 0, gazeAt = 0, gazeKey = '', firedAt = -1e9, gazeLock = '';
   const reticle = new THREE.Group(); reticle.visible = false; reticle.renderOrder = 20;
@@ -263,8 +265,8 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
     const vrm = getVrm(); if (!vrm || !mode) return null;
     camera.getWorldPosition(gOrigin); gDir.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
     if (!nearBody(vrm, gOrigin, gDir)) return null;
-    ray.set(gOrigin, gDir);
-    const h = ray.intersectObject(vrm.scene, true).filter((x) => x.object.isMesh && x.object.visible)[0];
+    if (!picker || picker.vrm !== vrm) picker = { vrm, gp: createGazePick(vrm) };   // モデルごとに一度だけ下ごしらえ
+    const h = picker.gp.pick(gOrigin, gDir);
     if (!h) return null;
     const hips = vrm.humanoid.getNormalizedBoneNode('hips');
     const local = hips ? hips.worldToLocal(h.point.clone()) : h.point;
