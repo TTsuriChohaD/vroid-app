@@ -275,7 +275,7 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
   }
   function fireGaze(g) {
     firedAt = performance.now(); gazeT = 0; gazeLock = g.region;
-    onGaze(g.region, g.side);
+    onGaze(g.region, g.side, g.point);   // 見ていた所（揺れものを軽くつつくのに使う）
   }
   function updateGaze(p) {
     const on = !!mode && p.gaze && p.gaze.on && getVrm();

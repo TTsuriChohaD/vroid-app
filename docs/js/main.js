@@ -46,7 +46,17 @@ lookPanel.onBuilt = (S) => { $('fps').hidden = !S.fps; };
 // 立体視（左右 2 画面。ゴーグル用・メガネ用。2026-12-18 先生）：stereo.js。調整パネルを開いている間は、ページの中で左右分割を見せる
 const stereo = createStereo({ renderer, scene, camera, controls, look, fpsEl: $('fps'), flash: (t, e) => flash(t, e),
   // 見つめて反応（ゴーグルの中）：タッチと同じ対応表。touch.json に gaze が書いてなければ tap（なければ stroke）を使う
-  getVrm: () => vrm, onGaze: (region, side) => onTouch(region, 'gaze', side), isBusy: () => !!(motion && motion.busy) });
+  getVrm: () => vrm, isBusy: () => !!(motion && motion.busy),
+  onGaze: (region, side, point) => {
+    // 見ていた所を軽くつついた扱い：画面をタップしたときと同じく、近くの揺れもの（髪・胸など）に見えない手を入れて少し押し込み、すぐ離す（2026-12-22 先生）
+    if (springTouch && point) {
+      springTouch.release(); springTouch.press({ point, side });
+      clearTimeout(gazePokeTimer); gazePokeTimer = setTimeout(() => springTouch && springTouch.release(), GAZE_POKE_MS);
+    }
+    onTouch(region, 'gaze', side);
+  } });
+let gazePokeTimer = 0;
+const GAZE_POKE_MS = 250;   // 見えない手を入れておく時間（画面のタップで指が触れている長さくらい）
 lookPanel.build();
 
 function resize() {
