@@ -1,8 +1,11 @@
 // 立体視（左右 2 画面。2026-12-18 先生）：スマホを入れる安い VR ゴーグル用。将来は映像を映すタイプの AR/XR メガネにも使う。
 // 共通の仕組み：左右の目の絵を並べる・全画面・横向き・画面が消えない（Wake Lock）・ボタンや文字を隠す・設定（プロファイル）を切り替える。
 // プロファイル：goggle（ゴーグル用：レンズのゆがみの逆補正あり）／glasses（メガネ用：補正なし・背景は黒。今回は試し）。
-// 1 回目（今回）：左右分割・ゆがみ補正・目の間隔・キャラクターまでの距離・目の高さ・視野・背景の色・画面の効果と細かさ・調整パネル・stereo.json。
-// このあと：頭の動き（向きのセンサー）と正面の合わせ直し → 背景（床・背面カメラ）→ 見つめて反応・キー・重さ（CLAUDE.md「5.」の計画）。
+// 1 回目：左右分割・ゆがみ補正・目の間隔・キャラクターまでの距離・目の高さ・視野・背景の色・画面の効果と細かさ・調整パネル・stereo.json。
+// 2 回目（2026-12-22）：頭の動き（端末の向き＝deviceorientation。Generic Sensor の RelativeOrientationSensor は仕様が「今ある利用のため」とし、
+//   新しく作るなら Device Orientation を勧めているので使わない）と正面の合わせ直し（始めてから決めた秒数の間は向いている方を正面にし続ける・
+//   キー・足もとの印を見つめる・パネルのボタン）。センサーがないとき（PC・調整中の画面）は、指やマウスで見回す。
+// このあと：背景（床・背面カメラ）→ 見つめて反応・キー・重さ（CLAUDE.md「5.」の計画）。
 // 設定ファイル stereo.json は VroidApp/ の一番上（キャラクター共通。ゴーグルとスマホの組み合わせで決まる値）。前回の値はブラウザに覚える
 import * as THREE from 'three';
 
@@ -22,8 +25,12 @@ export const STEREO_PROFILES = {
     post: 'lite',       // 画面の効果：on（見た目の調整のまま）／lite（ブルームを切る）／off（全部切る）
     resolution: 1,      // 片目の絵の細かさ（1・0.75・0.5）
     fps: false,
+    headTracking: true, // 頭の動きで見回す（端末の向きのセンサー）
+    autoRecenter: 3,    // 始めてからこの秒数の間は、向いている方を正面にし続ける（ゴーグルに入れる間。−1＝しない、0＝始めた瞬間だけ）
+    floorMark: true,    // 下を向くと足もとに印が出て、見つめると、そのとき向いている方が正面になる
+    markDwell: 1.5,     // 印を見つめる時間（秒）
     // このあとで使う（今は画面に出さない）
-    headTracking: true, background: 'color', gaze: { on: true, dwell: 1.5 },
+    background: 'color', gaze: { on: true, dwell: 1.5 },
   },
   glasses: {
     name: 'メガネ用（試し）',
@@ -31,7 +38,7 @@ export const STEREO_PROFILES = {
     lens: { on: false, k1: 0, k2: 0, scale: 1, cx: 0, cy: 0 },
     bg: '#000000',      // メガネでは黒が透けて、現実の景色に浮かんで見える
     post: 'lite', resolution: 1, fps: false,
-    headTracking: false, background: 'color', sbs: 'half', gaze: { on: false, dwell: 1.5 },
+    headTracking: false, autoRecenter: 0, floorMark: false, markDwell: 1.5, background: 'color', sbs: 'half', gaze: { on: false, dwell: 1.5 },
   },
 };
 export const STEREO_BASE = { profile: 'goggle', profiles: clone(STEREO_PROFILES) };
@@ -51,7 +58,7 @@ export function mergeStereo(v) {
   return out;
 }
 
-export function createStereo({ renderer, camera, controls, look, fpsEl, flash = () => {}, onModeChange = () => {} }) {
+export function createStereo({ renderer, scene, camera, controls, look, fpsEl, flash = () => {}, onModeChange = () => {} }) {
   let S = (() => { try { const t = localStorage.getItem(KEY); return t ? mergeStereo(JSON.parse(t)) : null; } catch (_) { return null; } })();
   const fromBrowser = !!S;
   if (!S) S = mergeStereo(null);
@@ -68,6 +75,15 @@ export function createStereo({ renderer, camera, controls, look, fpsEl, flash = 
   for (const [d, x] of [[fpsL, '25%'], [fpsR, '75%']]) {
     d.className = 'stereo-fps'; d.style.left = x; d.hidden = true; document.body.append(d);
   }
+  // ゴーグルの中の短い知らせ（正面を合わせた・押したキーの名前など）
+  const msgL = document.createElement('div'), msgR = document.createElement('div');
+  for (const [d, x] of [[msgL, '25%'], [msgR, '75%']]) { d.className = 'stereo-msg'; d.style.left = x; d.hidden = true; document.body.append(d); }
+  let msgTimer = 0;
+  function say(t, sec = 1.6) {
+    if (mode !== 'view') { flash(t); return; }
+    msgL.textContent = msgR.textContent = t; msgL.hidden = msgR.hidden = false;
+    clearTimeout(msgTimer); msgTimer = setTimeout(() => { msgL.hidden = msgR.hidden = true; }, sec * 1000);
+  }
   const fpsProxy = { set textContent(v) { fpsL.textContent = v; fpsR.textContent = v; if (fpsEl) fpsEl.textContent = v; } };
 
   function setMode(m) {
@@ -76,6 +92,11 @@ export function createStereo({ renderer, camera, controls, look, fpsEl, flash = 
     if (!was && m) saved = { pos: camera.position.clone(), quat: camera.quaternion.clone(), fov: camera.fov, focus: camera.focus, target: controls.target.clone() };
     mode = m;
     controls.enabled = !mode;
+    if (!was && m) { dragYaw = 0; dragPitch = 0; }
+    if (m === 'view') { viewStart = performance.now(); recentered = false; startSensor(); }
+    else stopSensor();
+    if (m !== 'view') { msgL.hidden = msgR.hidden = true; }
+    mark.visible = false; markT = 0;
     document.documentElement.classList.toggle('stereo-preview', mode === 'preview');
     document.documentElement.classList.toggle('stereo', mode === 'view');
     const showFps = !!mode && P().fps;
@@ -89,14 +110,102 @@ export function createStereo({ renderer, camera, controls, look, fpsEl, flash = 
     onModeChange(mode, was);
   }
 
-  // 見る人の位置：キャラクターの正面、決めた距離・目の高さから、まっすぐ前を見る（頭の動きはこのあと）
+  // ---------- 頭の動き ----------
+  // 端末の向き（deviceorientation の alpha・beta・gamma）→ 頭の向き。three の旧 DeviceOrientationControls と同じ計算：
+  // Euler(beta, alpha, −gamma, 'YXZ') に「X まわり −90 度」（地面に平らに置いた端末の上がカメラの前）と「画面の回転の打ち消し」を掛ける
+  const D2R = Math.PI / 180;
+  const qX = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2), Z = new THREE.Vector3(0, 0, 1);
+  const qSensor = new THREE.Quaternion(), qTmp = new THREE.Quaternion(), qYaw = new THREE.Quaternion(), qHead = new THREE.Quaternion();
+  const eTmp = new THREE.Euler();
+  let sensorLive = false, sensorOn = false, lastOri = 0;
+  let yawOffset = 0;                 // 正面の合わせ直し（Y まわりに足す角度）
+  let viewStart = 0, recentered = false;
+  let dragYaw = 0, dragPitch = 0;    // センサーがないときの見回し（指・マウス）
+  function onOrientation(e) {
+    if (e.beta == null || e.gamma == null) return;   // PC の Chrome は値のない知らせを 1 回だけ送ることがある
+    const ang = ((screen.orientation && screen.orientation.angle) || window.orientation || 0) * D2R;
+    eTmp.set((e.beta || 0) * D2R, (e.alpha || 0) * D2R, -(e.gamma || 0) * D2R, 'YXZ');
+    qSensor.setFromEuler(eTmp).multiply(qX).multiply(qTmp.setFromAxisAngle(Z, -ang));
+    sensorLive = true; lastOri = performance.now();
+  }
+  async function startSensor() {
+    if (sensorOn || !P().headTracking) return;
+    // 先に待ち受けを始める。許可を求める仕組み（iPhone、新しい Chrome にもある）は、ボタンを押した操作の中で呼ぶ。
+    // 「拒否」が返っても待ち受けはそのまま（値が来なければ、指やマウスで見回す）
+    window.addEventListener('deviceorientation', onOrientation); sensorOn = true;
+    try {
+      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        const r = await DeviceOrientationEvent.requestPermission();
+        if (r !== 'granted') setTimeout(() => { if (mode === 'view' && !sensorLive) say('向きのセンサーが使えません（指で見回せます）', 3); }, 1500);
+      }
+    } catch (e) { console.warn(e); }
+  }
+  function stopSensor() {
+    if (sensorOn) window.removeEventListener('deviceorientation', onOrientation);
+    sensorOn = false; sensorLive = false;
+  }
+  const yawOf = (q) => eTmp.setFromQuaternion(q, 'YXZ').y;
+  // 今向いている方を正面（キャラクターの方）にする。上下の傾きはそのまま（床はいつも床）
+  function recenter(msg) {
+    if (useSensor()) yawOffset = -yawOf(qSensor); else { dragYaw = 0; dragPitch = 0; }
+    recentered = true;
+    if (msg) say(msg);
+  }
+  const useSensor = () => mode === 'view' && P().headTracking && sensorLive && performance.now() - lastOri < 1000;
+  function headQuat() {
+    if (useSensor()) {
+      const a = P().autoRecenter, t = (performance.now() - viewStart) / 1000;
+      if (a >= 0 && (t < a || !recentered)) { yawOffset = -yawOf(qSensor); recentered = true; }
+      return qHead.copy(qYaw.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, yawOffset)).multiply(qSensor);
+    }
+    return qHead.setFromEuler(eTmp.set(dragPitch, dragYaw, 0, 'YXZ'));
+  }
+
+  // 首を支点に回す（目は首の付け根より 0.1 m 上・0.08 m 前）。回しても目の高さ・距離は、正面を向いたときに決めた値
+  const NECK = new THREE.Vector3(0, -0.1, 0.08), EYE = new THREE.Vector3(0, 0.1, -0.08), vTmp = new THREE.Vector3();
+  // 見る人の位置：キャラクターの正面、決めた距離・目の高さから、頭の向きに合わせて見る
   function placeCamera() {
     const p = P(), size = renderer.getSize(new THREE.Vector2());
     camera.fov = p.fov; camera.aspect = size.x / Math.max(1, size.y);
     camera.focus = p.converge > 0 ? p.converge : 1e4;   // 1e4＝ほぼ無限遠（左右の目はまっすぐ前）
-    camera.position.set(0, p.height, p.distance);
-    camera.quaternion.identity();   // +Z 側から −Z（キャラクターの方）を見る＝回転なし
+    const q = headQuat();
+    camera.quaternion.copy(q);   // 回転なし＝+Z 側から −Z（キャラクターの方）を見る
+    camera.position.set(0, p.height, p.distance).add(NECK).add(vTmp.copy(EYE).applyQuaternion(q));
     camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
+    updateMark(p);
+  }
+
+  // ---------- 足もとの印（見つめると正面を合わせ直す） ----------
+  // 頭の向き（左右）について来て、見る人の足もとの少し前の床に出る。下を向いて視界の真ん中に入れたまま markDwell 秒で、向いている方が正面になる
+  const MARK_PITCH = -58 * D2R;      // 印を置く見下ろす角度（目の高さ 1.35 m で約 0.84 m 先）
+  const mark = new THREE.Group(); mark.visible = false; mark.renderOrder = 10;
+  const markMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide });
+  const fillMat = new THREE.MeshBasicMaterial({ color: 0x5ab0ff, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide });
+  mark.add(new THREE.Mesh(new THREE.RingGeometry(0.1, 0.115, 48), markMat));
+  const fill = new THREE.Mesh(new THREE.RingGeometry(0.06, 0.095, 48, 1, 0, Math.PI * 2), fillMat);
+  mark.add(fill);
+  const arrow = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(0, 0.045), new THREE.Vector2(-0.03, 0), new THREE.Vector2(0.03, 0)])), markMat);
+  arrow.position.set(0, 0.14, 0); mark.add(arrow);   // 正面になる向き（前）を指す
+  for (const c of mark.children) { c.rotation.x = -Math.PI / 2; c.frustumCulled = false; }
+  arrow.rotation.set(-Math.PI / 2, 0, 0); arrow.position.set(0, 0, -0.14);
+  if (scene) scene.add(mark);
+  let markT = 0, markLock = false, lastMarkTick = 0;
+  function updateMark(p) {
+    const now = performance.now(), dt = Math.min(0.1, (now - lastMarkTick) / 1000); lastMarkTick = now;
+    const on = !!mode && p.floorMark && (useSensor() || mode === 'preview' || !sensorOn);
+    if (!on) { mark.visible = false; markT = 0; return; }
+    eTmp.setFromQuaternion(camera.quaternion, 'YXZ');
+    const pitch = eTmp.x, yaw = eTmp.y;
+    const d = Math.max(0.3, (p.height - 0.004) / Math.tan(-MARK_PITCH));
+    mark.position.set(-Math.sin(yaw) * d, 0.004, p.distance - Math.cos(yaw) * d);
+    mark.rotation.set(0, yaw, 0);
+    mark.visible = pitch < -35 * D2R;
+    const near = Math.abs(pitch - MARK_PITCH) < 9 * D2R;
+    if (pitch > -25 * D2R) markLock = false;   // 一度顔を上げたら、また合わせ直せる
+    markT = mark.visible && near && !markLock ? markT + dt : 0;
+    const k = Math.min(1, markT / Math.max(0.2, p.markDwell));
+    fill.geometry.dispose(); fill.geometry = new THREE.RingGeometry(0.06, 0.095, 48, 1, Math.PI / 2, -Math.PI * 2 * Math.max(0.001, k));
+    if (k >= 1) { markLock = true; markT = 0; recenter('正面を合わせました'); }
   }
 
   function render() {
@@ -136,6 +245,26 @@ export function createStereo({ renderer, camera, controls, look, fpsEl, flash = 
     if (mode !== 'view') return;
     const now = performance.now();
     if (now - lastTap < 350) exitView(panelOpen()); else lastTap = now;
+  });
+
+  // センサーがないとき（PC・調整中の画面）は、指やマウスで見回す（ドラッグ）
+  let drag = null;
+  renderer.domElement.addEventListener('pointerdown', (e) => { if (mode && !useSensor()) drag = { x: e.clientX, y: e.clientY, id: e.pointerId }; });
+  window.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id || !mode) return;
+    const h = Math.max(1, renderer.domElement.clientHeight), f = P().fov * D2R / h;
+    dragYaw += (e.clientX - drag.x) * f; dragPitch += (e.clientY - drag.y) * f;
+    dragPitch = Math.max(-1.45, Math.min(1.45, dragPitch));
+    drag.x = e.clientX; drag.y = e.clientY;
+  });
+  window.addEventListener('pointerup', () => { drag = null; });
+  window.addEventListener('pointercancel', () => { drag = null; });
+  // キー（Bluetooth のボタン・PC のキーボード）：Enter・スペース・R・再生ボタンで正面を合わせ直す。押したキーの名前も見せる（届くかを確かめるため）
+  const RECENTER_KEYS = new Set(['Enter', ' ', 'r', 'R', 'MediaPlayPause', 'MediaPlay', 'MediaPause']);
+  document.addEventListener('keydown', (e) => {
+    if (mode !== 'view' || e.key === 'Escape') return;
+    if (RECENTER_KEYS.has(e.key)) { e.preventDefault(); recenter('正面を合わせました（キー：' + (e.key === ' ' ? 'スペース' : e.key) + '）'); }
+    else say('キー：' + e.key + '（' + e.code + '）');
   });
 
   // ---------- 調整パネル ----------
@@ -199,6 +328,14 @@ export function createStereo({ renderer, camera, controls, look, fpsEl, flash = 
         slider('視野（度、片目の縦）', () => p.fov, (v) => { p.fov = v; }, 30, 110, 1),
         slider('左右の絵が重なる距離（m、0＝まっすぐ前）', () => p.converge, (v) => { p.converge = v; }, 0, 3, 0.05),
       ),
+      section('頭の動き・正面の合わせ直し',
+        el('p', { class: 'note' }, 'ゴーグルで見ている間、頭を動かすと見回せます（端末の向きのセンサー）。正面は、始めてから決めた秒数の間に向いていた方になります。ずれたら、下を向いて足もとの印を見つめるか、Enter・スペース・R・再生のキーで合わせ直せます。調整中の上の画面と PC では、指やマウスで見回せます。'),
+        toggle('頭の動きで見回す', () => p.headTracking, (v) => { p.headTracking = v; }),
+        choice('始めたときの正面合わせ', [[-1, 'しない'], [0, '始めた瞬間'], [3, '始めてから 3 秒の間'], [5, '始めてから 5 秒の間'], [8, '始めてから 8 秒の間']], () => p.autoRecenter, (v) => { p.autoRecenter = Number(v); }),
+        toggle('足もとの印を見つめて正面を合わせる', () => p.floorMark, (v) => { p.floorMark = v; }),
+        slider('印を見つめる時間（秒）', () => p.markDwell, (v) => { p.markDwell = v; }, 0.5, 4, 0.1),
+        el('div', { class: 'btns' }, el('button', { class: 'btn small', type: 'button', onclick: () => recenter('正面を合わせました') }, '今の向きを正面にする')),
+      ),
       section('レンズのゆがみ補正',
         toggle('ゆがみ補正をかける', () => p.lens.on, (v) => { p.lens.on = v; }),
         slider('補正の強さ', () => p.lens.k1, (v) => { p.lens.k1 = v; }, 0, 0.8, 0.01),
@@ -235,11 +372,12 @@ export function createStereo({ renderer, camera, controls, look, fpsEl, flash = 
   }
 
   return {
-    render, setMode, enterView, exitView, build,
+    render, setMode, enterView, exitView, build, recenter,
     attachPanel(bodyEl, isOpen) { body = bodyEl; panelOpen = isOpen; build(); },
     // フォルダの stereo.json（ブラウザに前回の値があるときは、そちらを使う。look.json と同じ決まり）
     useFile(conf) { if (!conf || fromBrowser) return; S = mergeStereo(conf); build(); },
     get active() { return !!mode; }, get mode() { return mode; },
     get settings() { return S; },
+    get head() { return { sensor: useSensor(), sensorOn, sensorLive, yawOffset, dragYaw, dragPitch, markT, markVisible: mark.visible }; },
   };
 }

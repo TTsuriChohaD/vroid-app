@@ -44,7 +44,7 @@ const lookPanel = createLookPanel($('lookBody'), look, { flash: (t, e) => flash(
 look.setFpsElement($('fps'));
 lookPanel.onBuilt = (S) => { $('fps').hidden = !S.fps; };
 // 立体視（左右 2 画面。ゴーグル用・メガネ用。2026-12-18 先生）：stereo.js。調整パネルを開いている間は、ページの中で左右分割を見せる
-const stereo = createStereo({ renderer, camera, controls, look, fpsEl: $('fps'), flash: (t, e) => flash(t, e) });
+const stereo = createStereo({ renderer, scene, camera, controls, look, fpsEl: $('fps'), flash: (t, e) => flash(t, e) });
 lookPanel.build();
 
 function resize() {

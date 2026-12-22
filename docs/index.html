@@ -157,6 +157,9 @@
   .stereo-fps { position: fixed; top: 12px; transform: translateX(-50%); padding: 2px 8px; border-radius: 6px; background: #0008; color: #fff;
                 font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none; z-index: 30; }
   .stereo-fps[hidden] { display: none; }
+  .stereo-msg { position: fixed; top: 60%; transform: translateX(-50%); max-width: 40%; padding: 4px 10px; border-radius: 8px; background: #000a; color: #fff;
+                font-size: 14px; text-align: center; pointer-events: none; z-index: 30; }
+  .stereo-msg[hidden] { display: none; }
   #stereoBody .note { margin: 6px 0 8px; font-size: 13px; color: var(--sub); }
   body:has(#stereoDlg[open]) #status { bottom: auto; top: calc(max(10px, env(safe-area-inset-top)) + 100px); z-index: 11; }
   body:has(#lookDlg[open]) #status { bottom: auto; top: calc(max(10px, env(safe-area-inset-top)) + 100px); z-index: 11; }   /* パネルに重ならないよう上に */
@@ -283,20 +286,20 @@
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/",
   "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.1.0/lib/three-vrm.module.js",
   "@pixiv/three-vrm-animation": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm-animation@3.1.0/lib/three-vrm-animation.module.js",
-  "./js/ar.js": "./js/ar.js?v=20261218b",
-  "./js/stereo.js": "./js/stereo.js?v=20261218b",
-  "./js/look.js": "./js/look.js?v=20261218b",
-  "./js/lookpanel.js": "./js/lookpanel.js?v=20261218b",
-  "./js/motion.js": "./js/motion.js?v=20261218b",
-  "./js/pack.js": "./js/pack.js?v=20261218b",
-  "./js/pose.js": "./js/pose.js?v=20261218b",
-  "./js/springs.js": "./js/springs.js?v=20261218b",
-  "./js/springtouch.js": "./js/springtouch.js?v=20261218b",
-  "./js/store.js": "./js/store.js?v=20261218b",
-  "./js/touch.js": "./js/touch.js?v=20261218b",
-  "./js/vrma.js": "./js/vrma.js?v=20261218b"
+  "./js/ar.js": "./js/ar.js?v=20261222a",
+  "./js/stereo.js": "./js/stereo.js?v=20261222a",
+  "./js/look.js": "./js/look.js?v=20261222a",
+  "./js/lookpanel.js": "./js/lookpanel.js?v=20261222a",
+  "./js/motion.js": "./js/motion.js?v=20261222a",
+  "./js/pack.js": "./js/pack.js?v=20261222a",
+  "./js/pose.js": "./js/pose.js?v=20261222a",
+  "./js/springs.js": "./js/springs.js?v=20261222a",
+  "./js/springtouch.js": "./js/springtouch.js?v=20261222a",
+  "./js/store.js": "./js/store.js?v=20261222a",
+  "./js/touch.js": "./js/touch.js?v=20261222a",
+  "./js/vrma.js": "./js/vrma.js?v=20261222a"
 } }
 </script>
-<script type="module" src="js/main.js?v=20261218b"></script>
+<script type="module" src="js/main.js?v=20261222a"></script>
 </body>
 </html>
