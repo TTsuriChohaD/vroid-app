@@ -44,7 +44,9 @@ const lookPanel = createLookPanel($('lookBody'), look, { flash: (t, e) => flash(
 look.setFpsElement($('fps'));
 lookPanel.onBuilt = (S) => { $('fps').hidden = !S.fps; };
 // 立体視（左右 2 画面。ゴーグル用・メガネ用。2026-12-18 先生）：stereo.js。調整パネルを開いている間は、ページの中で左右分割を見せる
-const stereo = createStereo({ renderer, scene, camera, controls, look, fpsEl: $('fps'), flash: (t, e) => flash(t, e) });
+const stereo = createStereo({ renderer, scene, camera, controls, look, fpsEl: $('fps'), flash: (t, e) => flash(t, e),
+  // 見つめて反応（ゴーグルの中）：タッチと同じ対応表。touch.json に gaze が書いてなければ tap（なければ stroke）を使う
+  getVrm: () => vrm, onGaze: (region, side) => onTouch(region, 'gaze', side), isBusy: () => !!(motion && motion.busy) });
 lookPanel.build();
 
 function resize() {
@@ -82,6 +84,7 @@ async function onTouch(region, gesture, side) {
   const conf = touchConf(ch);
   let r = conf[region] && conf[region][gesture];
   if (!r && gesture === 'stroke') r = conf[region] && conf[region].tap;
+  if (!r && gesture === 'gaze') r = conf[region] && (conf[region].tap || conf[region].stroke);
   // 同じ部位に短い間に何度もふれたら、反応を変える
   const rep = conf.repeat;
   const now = performance.now() / 1000;

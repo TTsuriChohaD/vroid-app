@@ -7,9 +7,11 @@
 //   キー・足もとの印を見つめる・パネルのボタン）。センサーがないとき（PC・調整中の画面）は、指やマウスで見回す。
 // 3 回目（2026-12-22）：背景に 360 度の画像（VroidApp/backgrounds/ の横：縦 ＝ 2：1 の画像。背面カメラはゴーグルで隠れるのでやめた）。
 //   画像は仕上げ（look.js の FINISH）で、片目のカメラの向きから読んで、キャラクターの後ろに敷く（ずっと遠くの景色。色の調整はかからない）。
-// このあと：見つめて反応・キー・重さ（CLAUDE.md「5.」の計画）。
+// 4 回目（2026-12-22）：見つめて反応（視界の真ん中の目印をキャラクターに当てて gaze.dwell 秒。部位は肌の骨で見分け、タッチの対応表をそのまま使う）と
+//   リモコンのボタン（キャラクターを見て押す → すぐ反応、何もない所を見て押す → その向きを正面に。キーごとの役目は keys で変えられる）。
 // 設定ファイル stereo.json は VroidApp/ の一番上（キャラクター共通。ゴーグルとスマホの組み合わせで決まる値）。前回の値はブラウザに覚える
 import * as THREE from 'three';
+import { regionFromSkin, regionAt } from './touch.js';
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
@@ -33,8 +35,10 @@ export const STEREO_PROFILES = {
     markDwell: 1.5,     // 印を見つめる時間（秒）
     background: 'color', // 背景：color（単色）／pano（360 度の画像）
     pano: { name: '', yaw: 0, bright: 1 },   // 360 度の画像：名前（backgrounds/ のファイル名、拡張子なし）・向き（度、＋で景色が右から回ってくる）・明るさ
-    // このあとで使う（今は画面に出さない）
-    gaze: { on: true, dwell: 1.5 },
+    gaze: { on: true, dwell: 1.5 },   // 見つめて反応（見つめる時間 秒）
+    // リモコン・キーボードのキー → 役目。button：キャラクターを見ていればすぐ反応、何もない所なら正面合わせ／react：反応だけ／recenter：正面合わせだけ／none：何もしない
+    keys: { MediaTrackPrevious: 'button', MediaTrackNext: 'button', MediaPlayPause: 'button', MediaPlay: 'button', MediaPause: 'button',
+      Enter: 'button', ' ': 'button', r: 'recenter', R: 'recenter' },
   },
   glasses: {
     name: 'メガネ用（試し）',
@@ -62,7 +66,8 @@ export function mergeStereo(v) {
   return out;
 }
 
-export function createStereo({ renderer, scene, camera, controls, look, fpsEl, flash = () => {}, onModeChange = () => {} }) {
+export function createStereo({ renderer, scene, camera, controls, look, fpsEl, flash = () => {}, onModeChange = () => {},
+  getVrm = () => null, onGaze = () => {}, isBusy = () => false }) {
   let S = (() => { try { const t = localStorage.getItem(KEY); return t ? mergeStereo(JSON.parse(t)) : null; } catch (_) { return null; } })();
   const fromBrowser = !!S;
   if (!S) S = mergeStereo(null);
@@ -100,7 +105,7 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
     if (m === 'view') { viewStart = performance.now(); recentered = false; startSensor(); }
     else stopSensor();
     if (m !== 'view') { msgL.hidden = msgR.hidden = true; }
-    mark.visible = false; markT = 0;
+    mark.visible = false; markT = 0; reticle.visible = false; gazeT = 0; gaze = null;
     document.documentElement.classList.toggle('stereo-preview', mode === 'preview');
     document.documentElement.classList.toggle('stereo', mode === 'view');
     const showFps = !!mode && P().fps;
@@ -216,6 +221,86 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
     camera.position.set(0, p.height, p.distance).add(NECK).add(vTmp.copy(EYE).applyQuaternion(q));
     camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
     updateMark(p);
+    updateGaze(p);
+  }
+
+  // ---------- 見つめて反応 ----------
+  // 視界の真ん中（両目のあいだ）から前へ線を出し、キャラクターに当たった所の部位（肌の骨で見分ける）を gaze.dwell 秒見つめ続けたら、タッチと同じ反応。
+  // 線を当てるのは重いので、1 秒に 10 回だけ。体の骨の近くを通らないときは当てない
+  const GAZE_HZ = 10, NEAR = 0.3;   // 骨から NEAR m より遠くを通る線は当てない
+  const GAZE_SEGS = [['hips', 'head'], ['head', '@top'], ['leftUpperArm', 'leftHand'], ['rightUpperArm', 'rightHand'], ['hips', 'leftFoot'], ['hips', 'rightFoot']];
+  const ray = new THREE.Raycaster(); ray.far = 20;
+  const gOrigin = new THREE.Vector3(), gDir = new THREE.Vector3();
+  let gaze = null, gazeT = 0, gazeAt = 0, gazeKey = '', firedAt = -1e9, gazeLock = '';
+  const reticle = new THREE.Group(); reticle.visible = false; reticle.renderOrder = 20;
+  const retMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false });
+  const retFillMat = new THREE.MeshBasicMaterial({ color: 0x5ab0ff, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false });
+  const retRing = new THREE.Mesh(new THREE.RingGeometry(0.75, 1, 32), retMat);
+  const retDot = new THREE.Mesh(new THREE.CircleGeometry(0.22, 16), retMat);
+  const retFill = new THREE.Mesh(new THREE.RingGeometry(1.15, 1.45, 32, 1, Math.PI / 2, -0.001), retFillMat);
+  // 白い肌の上でも見えるよう、黒いふちを下に敷く
+  const retEdge = new THREE.Mesh(new THREE.RingGeometry(0.6, 1.15, 32), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.45, depthTest: false, depthWrite: false }));
+  retEdge.renderOrder = 19; retEdge.frustumCulled = false; reticle.add(retEdge);
+  for (const m of [retRing, retDot, retFill]) { m.renderOrder = 20; m.frustumCulled = false; reticle.add(m); }
+  if (scene) scene.add(reticle);
+  function nearBody(vrm, o, d) {
+    const wp = (n) => { const b = vrm.humanoid.getNormalizedBoneNode(n); return b ? b.getWorldPosition(new THREE.Vector3()) : null; };
+    for (const [a, b] of GAZE_SEGS) {
+      const A = wp(a); let B = b === '@top' ? null : wp(b);
+      if (b === '@top') { const nk = wp('neck'); if (A && nk) B = A.clone().add(A.clone().sub(nk).setLength(0.2)); }
+      if (!A || !B) continue;
+      // 線と線分のいちばん近い所の距離（ざっと）
+      const u = B.clone().sub(A), w = o.clone().sub(A);
+      const bb = d.dot(u), cc = u.dot(u), dd = d.dot(w), ee = u.dot(w), den = cc - bb * bb;
+      let tc = den > 1e-9 ? (ee - bb * dd) / den : 0; tc = Math.min(1, Math.max(0, tc));
+      const Q = A.clone().addScaledVector(u, tc), sc = Math.max(0, Q.clone().sub(o).dot(d));
+      if (o.clone().addScaledVector(d, sc).distanceTo(Q) < NEAR) return true;
+    }
+    return false;
+  }
+  // 今見つめている所（キャラクターに当たらなければ null）
+  function gazeNow() {
+    const vrm = getVrm(); if (!vrm || !mode) return null;
+    camera.getWorldPosition(gOrigin); gDir.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+    if (!nearBody(vrm, gOrigin, gDir)) return null;
+    ray.set(gOrigin, gDir);
+    const h = ray.intersectObject(vrm.scene, true).filter((x) => x.object.isMesh && x.object.visible)[0];
+    if (!h) return null;
+    const hips = vrm.humanoid.getNormalizedBoneNode('hips');
+    const local = hips ? hips.worldToLocal(h.point.clone()) : h.point;
+    const region = regionFromSkin(vrm, h) || regionAt(vrm, h.point);
+    return region ? { region, side: local.x > 0 ? 'left' : 'right', point: h.point.clone(), distance: h.distance } : null;
+  }
+  function fireGaze(g) {
+    firedAt = performance.now(); gazeT = 0; gazeLock = g.region;
+    onGaze(g.region, g.side);
+  }
+  function updateGaze(p) {
+    const on = !!mode && p.gaze && p.gaze.on && getVrm();
+    if (!on) { reticle.visible = false; gaze = null; gazeT = 0; return; }
+    const now = performance.now();
+    if (now - gazeAt > 1000 / GAZE_HZ) {
+      const dt = Math.min(0.3, (now - gazeAt) / 1000); gazeAt = now;
+      gaze = mark.visible ? null : gazeNow();   // 足もとの印を見ている間は数えない
+      const key = gaze ? gaze.region : '';
+      if (key !== gazeKey) { gazeKey = key; gazeT = 0; }
+      if (key !== gazeLock) gazeLock = '';     // 一度よそを見たら、同じ部位でもすぐ数える
+      // 反応したあと：その動きが終わるまで（長くても 6 秒）は数えない。同じ所を見続けると、また数えてくり返しの反応になる
+      const waiting = now - firedAt < 1000 || (isBusy() && now - firedAt < 6000);
+      if (gaze && !waiting) gazeT += dt; else if (!gaze) gazeT = 0;
+      if (gaze && gazeT >= Math.max(0.3, p.gaze.dwell)) fireGaze(gaze);
+    }
+    // 目印：見ている所の距離に置く（左右の目で 1 つに見えるように）。キャラクターに当たらないときは、キャラクターまでの距離
+    const D = gaze ? Math.max(0.3, gaze.distance - 0.02) : Math.max(0.5, p.distance);
+    camera.getWorldPosition(gOrigin);
+    reticle.position.copy(gOrigin).addScaledVector(gDir.set(0, 0, -1).applyQuaternion(camera.quaternion), D);
+    reticle.quaternion.copy(camera.quaternion);
+    reticle.scale.setScalar(D * 0.016);   // いつも同じ見かけの大きさ（輪の外側で約 1.8 度）
+    retMat.color.set(gaze ? 0xffffff : 0x9aa4b4); retMat.opacity = gaze ? 0.95 : 0.6;
+    const k = gaze ? Math.min(1, gazeT / Math.max(0.3, p.gaze.dwell)) : 0;
+    retFill.visible = k > 0.02;
+    if (retFill.visible) { retFill.geometry.dispose(); retFill.geometry = new THREE.RingGeometry(1.15, 1.45, 32, 1, Math.PI / 2, -Math.PI * 2 * k); }
+    reticle.visible = true;
   }
 
   // ---------- 足もとの印（見つめると正面を合わせ直す） ----------
@@ -304,12 +389,19 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
   });
   window.addEventListener('pointerup', () => { drag = null; });
   window.addEventListener('pointercancel', () => { drag = null; });
-  // キー（Bluetooth のボタン・PC のキーボード）：Enter・スペース・R・再生ボタンで正面を合わせ直す。押したキーの名前も見せる（届くかを確かめるため）
-  const RECENTER_KEYS = new Set(['Enter', ' ', 'r', 'R', 'MediaPlayPause', 'MediaPlay', 'MediaPause']);
+  // キー（Bluetooth のリモコン・PC のキーボード）。役目は keys（stereo.json で変えられる）。決まっていないキーは名前を見せる（届くかを確かめるため）
+  let lastKey = '';
   document.addEventListener('keydown', (e) => {
-    if (mode !== 'view' || e.key === 'Escape') return;
-    if (RECENTER_KEYS.has(e.key)) { e.preventDefault(); recenter('正面を合わせました（キー：' + (e.key === ' ' ? 'スペース' : e.key) + '）'); }
-    else say('キー：' + e.key + '（' + e.code + '）');
+    if (!mode || e.key === 'Escape' || e.repeat) return;
+    if (mode === 'preview' && e.target && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(e.target.tagName)) return;   // パネルの操作は邪魔しない
+    lastKey = e.key; const name = e.key === ' ' ? 'スペース' : e.key;
+    const act = (P().keys || {})[e.key];
+    if (!act || act === 'none') { if (mode === 'view') say('キー：' + e.key + '（' + e.code + '）'); return; }
+    e.preventDefault();
+    if (act === 'recenter') { recenter('正面を合わせました（' + name + '）'); return; }
+    const g = gazeNow();
+    if (g) { fireGaze(g); return; }
+    if (act === 'button') recenter('正面を合わせました（' + name + '）');
   });
 
   // ---------- 調整パネル ----------
@@ -381,6 +473,12 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
         slider('印を見つめる時間（秒）', () => p.markDwell, (v) => { p.markDwell = v; }, 0.5, 4, 0.1),
         el('div', { class: 'btns' }, el('button', { class: 'btn small', type: 'button', onclick: () => recenter('正面を合わせました') }, '今の向きを正面にする')),
       ),
+      section('見つめて反応・リモコン',
+        el('p', { class: 'note' }, '視界の真ん中の丸い目印をキャラクターに当てたまま見つめると、青い輪がたまり、触ったときと同じ反応をします（頭・ほお・手・肩・胸・スカート・体のすべて）。同じ所を見続けると、くり返しの反応（照れて離れる）にもなります。リモコンのボタン：キャラクターを見て押すとすぐ反応、何もない所を見て押すと、その向きが正面になります。'),
+        toggle('見つめて反応する', () => p.gaze.on, (v) => { p.gaze.on = v; }),
+        slider('見つめる時間（秒）', () => p.gaze.dwell, (v) => { p.gaze.dwell = v; }, 0.5, 4, 0.1),
+        el('p', { class: 'note' }, 'ボタンとして使うキー：' + Object.entries(p.keys || {}).filter(([, a]) => a !== 'none').map(([k, a]) => (k === ' ' ? 'スペース' : k) + '＝' + ({ button: '反応／正面', react: '反応', recenter: '正面' }[a] || a)).join('・') + '。ほかのキーは、ゴーグルの中に名前が出ます（stereo.json の keys で足せます）。'),
+      ),
       section('レンズのゆがみ補正',
         toggle('ゆがみ補正をかける', () => p.lens.on, (v) => { p.lens.on = v; }),
         slider('補正の強さ', () => p.lens.k1, (v) => { p.lens.k1 = v; }, 0, 0.8, 0.01),
@@ -450,6 +548,7 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
     useFile(conf) { if (!conf || fromBrowser) return; S = mergeStereo(conf); build(); },
     get active() { return !!mode; }, get mode() { return mode; },
     get settings() { return S; },
+    get gaze() { return { on: reticle.visible, region: gaze && gaze.region, t: gazeT, lastKey }; },
     get head() { return { sensor: useSensor(), sensorOn, sensorLive, yawOffset, dragYaw, dragPitch, markT, markVisible: mark.visible }; },
   };
 }
