@@ -43,7 +43,8 @@ export const STEREO_PROFILES = {
     keys: { MediaTrackPrevious: 'item', MediaTrackNext: 'next', MediaPlayPause: 'button', MediaPlay: 'button', MediaPause: 'button',
       Enter: 'button', ' ': 'button', r: 'recenter', R: 'recenter' },
     keysVer: 2,         // keys の決め方の版（古い保存の A・X を新しい役目に直すため）
-    steps: { height: [0.5, 1.35, 1.6], distance: [0.5, 1.4, 2.2] },   // X で順に回る段階（m）。視点の高さ：低い・ふつう・高い、距離：近い・ふつう・遠い
+    steps: { height: [0.5, 1.0, 1.5], distance: [0.5, 0.8, 1.3] },   // X で順に回る段階（m）。視点の高さ：低い・ふつう・高い、距離：近い・ふつう・遠い（2026-12-23 先生）
+    stepsVer: 2,        // steps の版（前の版で保存した段階を新しい標準に直すため）
   },
   glasses: {
     name: 'メガネ用（試し）',
@@ -74,6 +75,7 @@ export function mergeStereo(v) {
       for (const k of ['MediaTrackPrevious', 'MediaTrackNext']) if (o.keys[k] === 'button') o.keys[k] = d.keys[k];
       o.keysVer = d.keysVer;
     }
+    if (o && d && d.stepsVer && sv && sv.steps && !(sv.stepsVer >= d.stepsVer)) { o.steps = clone(d.steps); o.stepsVer = d.stepsVer; }
   }
   if (!out.profiles[out.profile]) out.profile = 'goggle';
   return out;
@@ -103,7 +105,8 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
   let msgTimer = 0;
   function say(t, sec = 1.6) {
     if (mode !== 'view') { flash(t); return; }
-    msgL.textContent = msgR.textContent = t; msgL.hidden = msgR.hidden = false;
+    // 文字は右目の絵にだけ出す（2026-12-23 先生）。左は使わない
+    msgR.textContent = t; msgR.hidden = false; msgL.hidden = true;
     clearTimeout(msgTimer); msgTimer = setTimeout(() => { msgL.hidden = msgR.hidden = true; }, sec * 1000);
   }
   const fpsProxy = { set textContent(v) { fpsL.textContent = v; fpsR.textContent = v; if (fpsEl) fpsEl.textContent = v; } };
@@ -456,7 +459,8 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
     i = (i + 1) % list.length; p[id] = list[i];
     save();
     const names = list.length === 3 ? STEP_NAMES[id] : null;
-    say(label + '：' + (names ? names[i] + '（' + list[i] + ' m）' : list[i] + ' m'), 2);
+    const m = Number.isInteger(list[i]) ? list[i].toFixed(1) : String(list[i]);   // 1 → 1.0
+    say(label + '：' + (names ? names[i] + '（' + m + ' m）' : m + ' m'), 2);
   }   // showKeys：押したボタンの名前をいつも出す（確かめ用、保存しない）
   document.addEventListener('keydown', (e) => {
     if (!mode || e.key === 'Escape' || e.repeat) return;
