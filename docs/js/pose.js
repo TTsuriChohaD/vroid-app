@@ -145,6 +145,10 @@ export const FLOOR = {
   curl: 0.08,                // 指の曲げ（床に平らに置く）
   pull: 0.15,                // 重ねた手を離す長さ（割合）
   bustSqueeze: 0.07,         // このポーズの間だけ、胸の先を左右から内へ押す量（m。springs.js の setBustSqueeze。胸の前でグーと同じ）
+  // 上腕を内へひねる角度（rad。肩から手首の線のまわり、手首の位置は変わらない）。2026-12-23 先生：ひじが回りすぎに見える →
+  // ひじの内側が真正面を向いたままだと、手のひらを床に向けるのに前腕を約 90 度ひねる（人のふつうの範囲 80〜90 度の端）。
+  // 上腕を内へひねる（ひじが少し外・後ろを向く）と、そのぶん前腕のひねりが減る
+  innerRot: 0.5,
 };
 
 // あごの前で軽く握って、前後に軽く振る（sit_shake。2026-11-29 先生：女の子座りから右手をあごの前で軽く握り、前後に軽くシェイク）
@@ -401,6 +405,13 @@ function placeOnFloor(B, root, w) {
     if (wristT.distanceTo(S) > maxR) wristT.sub(S).setLength(maxR).add(S);
     const keep = hd.quaternion.clone();
     armIK(B, side, wristT, aw, null, V3(...FLOOR.elbow), 0);
+    if (FLOOR.innerRot) {   // 上腕を肩から手首の線のまわりに内へひねる（左腕は手首の方向のまわりに＋、右腕は −）
+      const axisW = wristT.clone().sub(S).normalize();
+      const pq = ua.parent.getWorldQuaternion(new THREE.Quaternion());
+      const rW = new THREE.Quaternion().setFromAxisAngle(axisW, FLOOR.innerRot * aw * m);
+      ua.quaternion.copy(pq.clone().invert().multiply(rW).multiply(pq).multiply(ua.quaternion));
+      ua.updateMatrixWorld(true);
+    }
     la.updateWorldMatrix(true, false);
     const handLocal = la.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(handW);
     const hw = smooth01((aw - 0.1) / 0.9);   // 手首は腕より少し遅れて向きを変える
