@@ -36,7 +36,7 @@ export const STEREO_PROFILES = {
     markDwell: 1.5,     // 印を見つめる時間（秒）
     background: 'color', // 背景：color（単色）／pano（360 度の画像）
     pano: { name: '', yaw: 0, bright: 1 },   // 360 度の画像：名前（backgrounds/ のファイル名、拡張子なし）・向き（度、＋で景色が右から回ってくる）・明るさ
-    gaze: { on: true, dwell: 1.5 },   // 見つめて反応（見つめる時間 秒）
+    gaze: { on: true, dwell: 1.5, offWithRemote: true },   // 見つめて反応（見つめる時間 秒）。offWithRemote：リモコン（カーソル）があるときは見つめて反応せず、目印も出さない
     // リモコン・キーボードのキー → 役目。button：キャラクターを見ていればすぐ反応、何もない所なら正面合わせ／react：反応だけ／recenter：正面合わせだけ／none：何もしない
     keys: { MediaTrackPrevious: 'button', MediaTrackNext: 'button', MediaPlayPause: 'button', MediaPlay: 'button', MediaPause: 'button',
       Enter: 'button', ' ': 'button', r: 'recenter', R: 'recenter' },
@@ -103,7 +103,7 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
     mode = m;
     controls.enabled = !mode;
     if (!was && m) { dragYaw = 0; dragPitch = 0; }
-    if (m === 'view') { viewStart = performance.now(); recentered = false; startSensor(); }
+    if (m === 'view') { viewStart = performance.now(); recentered = false; mouseSeen = false; startSensor(); }
     else stopSensor();
     if (m !== 'view') { msgL.hidden = msgR.hidden = true; }
     mark.visible = false; markT = 0; reticle.visible = false; gazeT = 0; gaze = null;
@@ -169,6 +169,12 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
   let sensorLive = false, sensorOn = false, lastOri = 0;
   let yawOffset = 0;                 // 正面の合わせ直し（Y まわりに足す角度）
   let viewStart = 0, recentered = false;
+  // リモコン（Bluetooth のマウスとして届く。カーソルが出る）があるか（2026-12-23 先生：リモコンがあるときは目線で反応しない・目印を出さない）
+  // スマホ（指が主）にマウスがつながっている、または視界のモードでマウスの動き・クリックが来た
+  let mouseSeen = false;
+  const mq = (q) => typeof matchMedia === 'function' && matchMedia(q).matches;
+  const remoteOn = () => mode === 'view' && (mouseSeen || (mq('(pointer: coarse)') && mq('(any-pointer: fine)')));
+  for (const t of ['pointermove', 'pointerdown']) window.addEventListener(t, (e) => { if (mode === 'view' && e.pointerType === 'mouse') mouseSeen = true; }, true);
   let dragYaw = 0, dragPitch = 0;    // センサーがないときの見回し（指・マウス）
   function onOrientation(e) {
     if (e.beta == null || e.gamma == null) return;   // PC の Chrome は値のない知らせを 1 回だけ送ることがある
@@ -297,7 +303,7 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
     onGaze(g.region, g.side, g.point);   // 見ていた所（揺れものを軽くつつくのに使う）
   }
   function updateGaze(p) {
-    const on = !!mode && p.gaze && p.gaze.on && getVrm();
+    const on = !!mode && p.gaze && p.gaze.on && getVrm() && !(p.gaze.offWithRemote !== false && remoteOn());
     if (!on) { reticle.visible = false; gaze = null; gazeT = 0; return; }
     const now = performance.now();
     if (now - gazeAt > 1000 / GAZE_HZ) {
@@ -505,6 +511,7 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
       section('見つめて反応・リモコン',
         el('p', { class: 'note' }, '視界の真ん中の丸い目印をキャラクターに当てたまま見つめると、青い輪がたまり、触ったときと同じ反応をします（頭・ほお・手・肩・胸・スカート・体のすべて）。同じ所を見続けると、くり返しの反応（照れて離れる）にもなります。リモコンのボタン：キャラクターを見て押すとすぐ反応、何もない所を見て押すと、その向きが正面になります。'),
         toggle('見つめて反応する', () => p.gaze.on, (v) => { p.gaze.on = v; }),
+        toggle('リモコン（カーソル）があるときは、見つめて反応せず目印も出さない', () => p.gaze.offWithRemote !== false, (v) => { p.gaze.offWithRemote = v; }),
         slider('見つめる時間（秒）', () => p.gaze.dwell, (v) => { p.gaze.dwell = v; }, 0.5, 4, 0.1),
         el('p', { class: 'note' }, 'ボタンとして使うキー：' + Object.entries(p.keys || {}).filter(([, a]) => a !== 'none').map(([k, a]) => (k === ' ' ? 'スペース' : k) + '＝' + ({ button: '反応／正面', react: '反応', recenter: '正面' }[a] || a)).join('・') + '。ほかのキーは、ゴーグルの中に名前が出ます（stereo.json の keys で足せます）。'),
       ),
