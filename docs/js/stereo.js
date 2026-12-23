@@ -38,7 +38,7 @@ export const STEREO_PROFILES = {
     pano: { name: '', yaw: 0, bright: 1 },   // 360 度の画像：名前（backgrounds/ のファイル名、拡張子なし）・向き（度、＋で景色が右から回ってくる）・明るさ
     gaze: { on: true, dwell: 1.5, offWithRemote: true },   // 見つめて反応（見つめる時間 秒）。offWithRemote：リモコン（カーソル）があるときは見つめて反応せず、目印も出さない
     // リモコン・キーボードのキー → 役目。button：キャラクターを見ていればすぐ反応、何もない所なら正面合わせ／react：反応だけ／recenter：正面合わせだけ／
-    // item：調整する項目を切り替える（動き → 視点の高さ → 距離 → なし）／next：今の項目を次へ／none：何もしない
+    // item：調整する項目を切り替える（動き → 視点の高さ → 距離 → 向き → なし）／next：今の項目を次へ／none：何もしない
     // 2026-12-23 先生：ELECOM JC-XR05BK の A＝MediaTrackPrevious → item、X＝MediaTrackNext → next（B・Y はスマホの音量だけでページに届かない。クリックは反応／正面合わせ）
     keys: { MediaTrackPrevious: 'item', MediaTrackNext: 'next', MediaPlayPause: 'button', MediaPlay: 'button', MediaPause: 'button',
       Enter: 'button', ' ': 'button', r: 'recenter', R: 'recenter' },
@@ -127,6 +127,7 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
     const showFps = !!mode && P().fps;
     fpsL.hidden = fpsR.hidden = !(mode === 'view' && showFps);
     look.setFpsElement(mode ? fpsProxy : fpsEl);
+    if (!mode) applyFacing(true);   // 立体視を終えたら、キャラクターを正面に戻す
     if (!mode && saved) {
       camera.position.copy(saved.pos); camera.quaternion.copy(saved.quat); camera.fov = saved.fov; camera.focus = saved.focus;
       controls.target.copy(saved.target); camera.updateProjectionMatrix(); controls.update();
@@ -380,6 +381,7 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
 
   function render() {
     const p = P();
+    applyFacing(false);
     placeCamera();
     sc.eyeSep = p.eyeSep;
     sc.update(camera);
@@ -441,8 +443,39 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
   window.addEventListener('pointercancel', () => { drag = null; });
   // キー（Bluetooth のリモコン・PC のキーボード）。役目は keys（stereo.json で変えられる）。決まっていないキーは名前を見せる（届くかを確かめるため）
   let lastKey = '', showKeys = false;
+  // ---------- キャラクターの向き（2026-12-23 先生：VR ではいろいろな角度から見られないので、キャラクターの方を回す） ----------
+  // X（項目「キャラクターの向き」）・パネルのボタンで 45 度ずつ、FACE_SEC 秒かけてなめらかに回す。8 回で正面に戻る。
+  // 回すのはキャラクター（vrm.scene）だけ。光・背景・見る人の位置は動かさない（どの向きでも見る人の側から照らされる）。
+  // ゴーグルで見るのも調整パネルも終えたら正面に戻す。＋の向き（上から見て左回り）＝顔が見る人の右へ回り、キャラクターの右側がこちらに見える
+  const FACE_STEP = Math.PI / 4, FACE_SEC = 0.6;
+  const FACE_NAMES = ['正面', '右ななめ', '右横', '右ななめ後ろ', '後ろ', '左ななめ後ろ', '左横', '左ななめ'];
+  let faceIdx = 0, faceFrom = 0, faceTo = 0, faceT0 = 0, faceVrm = null, faceBase = 0;
+  function faceNow() {
+    const k = Math.min(1, (performance.now() - faceT0) / (FACE_SEC * 1000)), e = k * k * (3 - 2 * k);
+    return faceFrom + (faceTo - faceFrom) * e;
+  }
+  function turnBy(n) {
+    const cur = faceNow();
+    faceIdx = ((faceIdx + n) % 8 + 8) % 8;
+    faceFrom = cur; faceTo += n * FACE_STEP; faceT0 = performance.now();
+    say('向き：' + FACE_NAMES[faceIdx] + (faceIdx ? '（' + (faceIdx <= 4 ? faceIdx * 45 + '°' : (8 - faceIdx) * 45 + '°') + '）' : ''), 2);
+  }
+  function applyFacing(reset) {
+    const vrm = getVrm();
+    if (faceVrm && faceVrm !== vrm) { faceVrm = null; }                 // キャラクター・衣装が替わった：新しい方は正面から
+    if (reset) {
+      if (faceVrm) faceVrm.scene.rotation.y = faceBase;
+      faceVrm = null; faceIdx = 0; faceFrom = faceTo = 0; return;
+    }
+    if (!vrm) return;
+    const a = faceNow();
+    if (!faceVrm) { if (!a && faceTo === 0) return; faceVrm = vrm; faceBase = vrm.scene.rotation.y; }
+    vrm.scene.rotation.y = faceBase + a;
+    if (Math.abs(faceTo) > 64 * Math.PI && faceNow() === faceTo) { const r = faceTo % (2 * Math.PI); faceFrom = faceTo = r; }   // 数が大きくなりすぎないように
+  }
+
   // A：調整する項目を切り替える、X：その項目を次へ（2026-12-23 先生）
-  const ADJUST = [['motion', '動き'], ['height', '視点の高さ'], ['distance', 'キャラクターとの距離']];
+  const ADJUST = [['motion', '動き'], ['height', '視点の高さ'], ['distance', 'キャラクターとの距離'], ['facing', 'キャラクターの向き']];
   const STEP_NAMES = { height: ['低い', 'ふつう', '高い'], distance: ['近い', 'ふつう', '遠い'] };
   let adjust = -1;   // −1＝切り替えなし
   function adjustItem() {
@@ -453,6 +486,7 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
     if (adjust < 0) { say('A で調整する項目を選んでください', 2); return; }
     const [id, label] = ADJUST[adjust];
     if (id === 'motion') { const t = onNextMotion(); say('動き：' + (t || 'ありません'), 2); return; }
+    if (id === 'facing') { turnBy(1); return; }
     const p = P(), list = (p.steps && p.steps[id]) || STEREO_PROFILES.goggle.steps[id];
     // 今の値にいちばん近い段階の、次へ
     let i = 0; list.forEach((v, k) => { if (Math.abs(v - p[id]) < Math.abs(list[i] - p[id])) i = k; });
@@ -547,6 +581,13 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
         slider('印を見つめる時間（秒）', () => p.markDwell, (v) => { p.markDwell = v; }, 0.5, 4, 0.1),
         el('div', { class: 'btns' }, el('button', { class: 'btn small', type: 'button', onclick: () => recenter('正面を合わせました') }, '今の向きを正面にする')),
       ),
+      section('キャラクターの向き',
+        el('p', { class: 'note' }, 'キャラクターをその場で 45 度ずつ回して（▶ で顔が右へ）、いろいろな角度から見られます（光と背景は動きません）。ゴーグルの中では、リモコンの A で「キャラクターの向き」を選び、X で回します。立体視を終えると正面に戻ります。'),
+        el('div', { class: 'btns' },
+          el('button', { class: 'btn small', type: 'button', onclick: () => turnBy(-1) }, '◀ 回す'),
+          el('button', { class: 'btn small', type: 'button', onclick: () => { if (faceIdx) turnBy(faceIdx <= 4 ? -faceIdx : 8 - faceIdx); } }, '正面'),
+          el('button', { class: 'btn small', type: 'button', onclick: () => turnBy(1) }, '回す ▶')),
+      ),
       section('見つめて反応・リモコン',
         el('p', { class: 'note' }, '視界の真ん中の丸い目印をキャラクターに当てたまま見つめると、青い輪がたまり、触ったときと同じ反応をします（頭・ほお・手・肩・胸・スカート・体のすべて）。同じ所を見続けると、くり返しの反応（照れて離れる）にもなります。リモコンのボタン：キャラクターを見て押すとすぐ反応、何もない所を見て押すと、その向きが正面になります。'),
         toggle('見つめて反応する', () => p.gaze.on, (v) => { p.gaze.on = v; }),
@@ -625,6 +666,7 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
     get active() { return !!mode; }, get mode() { return mode; },
     get settings() { return S; },
     get gaze() { return { on: reticle.visible, region: gaze && gaze.region, t: gazeT, lastKey }; },
+    get facing() { return { idx: faceIdx, name: FACE_NAMES[faceIdx], angle: faceNow() }; },
     get head() { return { sensor: useSensor(), sensorOn, sensorLive, yawOffset, dragYaw, dragPitch, markT, markVisible: mark.visible }; },
   };
 }
