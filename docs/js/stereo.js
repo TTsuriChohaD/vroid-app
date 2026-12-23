@@ -265,13 +265,32 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
     const vrm = getVrm(); if (!vrm || !mode) return null;
     camera.getWorldPosition(gOrigin); gDir.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
     if (!nearBody(vrm, gOrigin, gDir)) return null;
+    return hitGaze(vrm, gOrigin, gDir);
+  }
+  // 線（o から d）がキャラクターに当たった所を、部位・左右・点つきで返す
+  function hitGaze(vrm, o, d) {
     if (!picker || picker.vrm !== vrm) picker = { vrm, gp: createGazePick(vrm) };   // モデルごとに一度だけ下ごしらえ
-    const h = picker.gp.pick(gOrigin, gDir);
+    const h = picker.gp.pick(o, d);
     if (!h) return null;
     const hips = vrm.humanoid.getNormalizedBoneNode('hips');
     const local = hips ? hips.worldToLocal(h.point.clone()) : h.point;
     const region = regionFromSkin(vrm, h) || regionAt(vrm, h.point);
     return region ? { region, side: local.x > 0 ? 'left' : 'right', point: h.point.clone(), distance: h.distance } : null;
+  }
+  // マウス（Bluetooth のリモコンのクリックもこれ）：画面のカーソルの所から線を出す。カーソルが左右どちらの目の絵の上かで、その目の位置から
+  // （レンズのゆがみは補正の中だけなので、端では少しずれる）
+  const _inv = new THREE.Matrix4(), _v = new THREE.Vector3(), _o = new THREE.Vector3();
+  function cursorGaze(x, y) {
+    const vrm = getVrm(); if (!vrm || !mode) return null;
+    const r = renderer.domElement.getBoundingClientRect(), half = r.width / 2;
+    const lx = x - r.left, left = lx < half;
+    const cam = left ? sc.cameraL : sc.cameraR;
+    const nx = ((left ? lx : lx - half) / half) * 2 - 1, ny = -((y - r.top) / r.height) * 2 + 1;
+    _inv.copy(cam.projectionMatrix).invert();
+    _v.set(nx, ny, 0.5).applyMatrix4(_inv).applyMatrix4(cam.matrixWorld);   // 目の前の点（世界の座標）
+    _o.setFromMatrixPosition(cam.matrixWorld);   // getWorldPosition は位置を作り直すので、ここでは使わない
+    const d = _v.sub(_o).normalize();
+    return hitGaze(vrm, _o.clone(), d);
   }
   function fireGaze(g) {
     firedAt = performance.now(); gazeT = 0; gazeLock = g.region;
@@ -372,11 +391,19 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
   document.addEventListener('visibilitychange', () => { if (mode === 'view' && document.visibilityState === 'visible') keepAwake(); });
   document.addEventListener('keydown', (e) => { if (mode === 'view' && e.key === 'Escape') exitView(panelOpen()); });
   // ゴーグルから出したあと、画面を 2 回タップしても終わる（全画面にできなかった PC など）
+  // （リモコンのクリックはマウスの扱いなので数えない。2 回続けて押すと終わってしまうため）
   let lastTap = 0;
-  renderer.domElement.addEventListener('pointerdown', () => {
-    if (mode !== 'view') return;
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    if (mode !== 'view' || e.pointerType !== 'touch') return;
     const now = performance.now();
     if (now - lastTap < 350) exitView(panelOpen()); else lastTap = now;
+  });
+  // 視界のモードでマウス（リモコンのクリック）：カーソルの所がキャラクターなら、見つめて反応と同じ反応（揺れものも揺れる）。何もない所なら正面を合わせる
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    if (mode !== 'view' || e.pointerType === 'touch' || e.button !== 0) return;
+    const g = cursorGaze(e.clientX, e.clientY);
+    if (g) { fireGaze(g); return; }
+    recenter('正面を合わせました（クリック）');
   });
 
   // センサーがないとき（PC・調整中の画面）は、指やマウスで見回す（ドラッグ）
