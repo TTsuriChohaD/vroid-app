@@ -43,8 +43,8 @@ export const STEREO_PROFILES = {
     keys: { MediaTrackPrevious: 'item', MediaTrackNext: 'next', MediaPlayPause: 'button', MediaPlay: 'button', MediaPause: 'button',
       Enter: 'button', ' ': 'button', r: 'recenter', R: 'recenter' },
     keysVer: 2,         // keys の決め方の版（古い保存の A・X を新しい役目に直すため）
-    steps: { height: [0.5, 1.0, 1.5], distance: [0.5, 0.8, 1.3] },   // X で順に回る段階（m）。視点の高さ：低い・ふつう・高い、距離：近い・ふつう・遠い（2026-12-23 先生）
-    stepsVer: 2,        // steps の版（前の版で保存した段階を新しい標準に直すため）
+    steps: { height: [0.5, 1.1, 1.5], distance: [0.5, 0.8, 1.3] },   // X で順に回る段階（m）。視点の高さ：低い・ふつう・高い、距離：近い・ふつう・遠い（2026-12-23 先生）
+    stepsVer: 3,        // steps の版（前の版で保存した段階を新しい標準に直すため）
   },
   glasses: {
     name: 'メガネ用（試し）',
