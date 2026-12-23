@@ -425,11 +425,12 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
   window.addEventListener('pointerup', () => { drag = null; });
   window.addEventListener('pointercancel', () => { drag = null; });
   // キー（Bluetooth のリモコン・PC のキーボード）。役目は keys（stereo.json で変えられる）。決まっていないキーは名前を見せる（届くかを確かめるため）
-  let lastKey = '';
+  let lastKey = '', showKeys = false;   // showKeys：押したボタンの名前をいつも出す（確かめ用、保存しない）
   document.addEventListener('keydown', (e) => {
     if (!mode || e.key === 'Escape' || e.repeat) return;
     if (mode === 'preview' && e.target && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(e.target.tagName)) return;   // パネルの操作は邪魔しない
     lastKey = e.key; const name = e.key === ' ' ? 'スペース' : e.key;
+    if (mode === 'view' && showKeys) say('キー：' + e.key + '（' + e.code + '）', 2.5);   // 確かめ用：役目のあるキーも名前を出す
     const act = (P().keys || {})[e.key];
     if (!act || act === 'none') { if (mode === 'view') say('キー：' + e.key + '（' + e.code + '）'); return; }
     e.preventDefault();
@@ -513,6 +514,7 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
         toggle('見つめて反応する', () => p.gaze.on, (v) => { p.gaze.on = v; }),
         toggle('リモコン（カーソル）があるときは、見つめて反応せず目印も出さない', () => p.gaze.offWithRemote !== false, (v) => { p.gaze.offWithRemote = v; }),
         slider('見つめる時間（秒）', () => p.gaze.dwell, (v) => { p.gaze.dwell = v; }, 0.5, 4, 0.1),
+        toggle('押したボタンの名前をゴーグルの中に出す（確かめ用・保存しない）', () => showKeys, (v) => { showKeys = v; }),
         el('p', { class: 'note' }, 'ボタンとして使うキー：' + Object.entries(p.keys || {}).filter(([, a]) => a !== 'none').map(([k, a]) => (k === ' ' ? 'スペース' : k) + '＝' + ({ button: '反応／正面', react: '反応', recenter: '正面' }[a] || a)).join('・') + '。ほかのキーは、ゴーグルの中に名前が出ます（stereo.json の keys で足せます）。'),
       ),
       section('レンズのゆがみ補正',
