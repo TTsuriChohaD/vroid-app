@@ -37,9 +37,13 @@ export const STEREO_PROFILES = {
     background: 'color', // 背景：color（単色）／pano（360 度の画像）
     pano: { name: '', yaw: 0, bright: 1 },   // 360 度の画像：名前（backgrounds/ のファイル名、拡張子なし）・向き（度、＋で景色が右から回ってくる）・明るさ
     gaze: { on: true, dwell: 1.5, offWithRemote: true },   // 見つめて反応（見つめる時間 秒）。offWithRemote：リモコン（カーソル）があるときは見つめて反応せず、目印も出さない
-    // リモコン・キーボードのキー → 役目。button：キャラクターを見ていればすぐ反応、何もない所なら正面合わせ／react：反応だけ／recenter：正面合わせだけ／none：何もしない
-    keys: { MediaTrackPrevious: 'button', MediaTrackNext: 'button', MediaPlayPause: 'button', MediaPlay: 'button', MediaPause: 'button',
+    // リモコン・キーボードのキー → 役目。button：キャラクターを見ていればすぐ反応、何もない所なら正面合わせ／react：反応だけ／recenter：正面合わせだけ／
+    // item：調整する項目を切り替える（動き → 視点の高さ → 距離 → なし）／next：今の項目を次へ／none：何もしない
+    // 2026-12-23 先生：ELECOM JC-XR05BK の A＝MediaTrackPrevious → item、X＝MediaTrackNext → next（B・Y はスマホの音量だけでページに届かない。クリックは反応／正面合わせ）
+    keys: { MediaTrackPrevious: 'item', MediaTrackNext: 'next', MediaPlayPause: 'button', MediaPlay: 'button', MediaPause: 'button',
       Enter: 'button', ' ': 'button', r: 'recenter', R: 'recenter' },
+    keysVer: 2,         // keys の決め方の版（古い保存の A・X を新しい役目に直すため）
+    steps: { height: [0.5, 1.35, 1.6], distance: [0.5, 1.4, 2.2] },   // X で順に回る段階（m）。視点の高さ：低い・ふつう・高い、距離：近い・ふつう・遠い
   },
   glasses: {
     name: 'メガネ用（試し）',
@@ -63,12 +67,20 @@ export function mergeStereo(v) {
     }
   };
   deep(out, v || {});
+  // 前の版で保存した A・X（button）は、新しい役目に直す
+  for (const [name, sv] of Object.entries((v && v.profiles) || {})) {
+    const o = out.profiles[name], d = STEREO_PROFILES[name];
+    if (o && d && d.keysVer && sv && sv.keys && !(sv.keysVer >= d.keysVer)) {
+      for (const k of ['MediaTrackPrevious', 'MediaTrackNext']) if (o.keys[k] === 'button') o.keys[k] = d.keys[k];
+      o.keysVer = d.keysVer;
+    }
+  }
   if (!out.profiles[out.profile]) out.profile = 'goggle';
   return out;
 }
 
 export function createStereo({ renderer, scene, camera, controls, look, fpsEl, flash = () => {}, onModeChange = () => {},
-  getVrm = () => null, onGaze = () => {}, isBusy = () => false }) {
+  getVrm = () => null, onGaze = () => {}, isBusy = () => false, onNextMotion = () => null }) {
   let S = (() => { try { const t = localStorage.getItem(KEY); return t ? mergeStereo(JSON.parse(t)) : null; } catch (_) { return null; } })();
   const fromBrowser = !!S;
   if (!S) S = mergeStereo(null);
@@ -425,7 +437,27 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
   window.addEventListener('pointerup', () => { drag = null; });
   window.addEventListener('pointercancel', () => { drag = null; });
   // キー（Bluetooth のリモコン・PC のキーボード）。役目は keys（stereo.json で変えられる）。決まっていないキーは名前を見せる（届くかを確かめるため）
-  let lastKey = '', showKeys = false;   // showKeys：押したボタンの名前をいつも出す（確かめ用、保存しない）
+  let lastKey = '', showKeys = false;
+  // A：調整する項目を切り替える、X：その項目を次へ（2026-12-23 先生）
+  const ADJUST = [['motion', '動き'], ['height', '視点の高さ'], ['distance', 'キャラクターとの距離']];
+  const STEP_NAMES = { height: ['低い', 'ふつう', '高い'], distance: ['近い', 'ふつう', '遠い'] };
+  let adjust = -1;   // −1＝切り替えなし
+  function adjustItem() {
+    adjust = adjust + 1 >= ADJUST.length ? -1 : adjust + 1;
+    say(adjust < 0 ? '調整：なし' : '調整：' + ADJUST[adjust][1] + '（X で次へ）', 2);
+  }
+  function adjustNext() {
+    if (adjust < 0) { say('A で調整する項目を選んでください', 2); return; }
+    const [id, label] = ADJUST[adjust];
+    if (id === 'motion') { const t = onNextMotion(); say('動き：' + (t || 'ありません'), 2); return; }
+    const p = P(), list = (p.steps && p.steps[id]) || STEREO_PROFILES.goggle.steps[id];
+    // 今の値にいちばん近い段階の、次へ
+    let i = 0; list.forEach((v, k) => { if (Math.abs(v - p[id]) < Math.abs(list[i] - p[id])) i = k; });
+    i = (i + 1) % list.length; p[id] = list[i];
+    save();
+    const names = list.length === 3 ? STEP_NAMES[id] : null;
+    say(label + '：' + (names ? names[i] + '（' + list[i] + ' m）' : list[i] + ' m'), 2);
+  }   // showKeys：押したボタンの名前をいつも出す（確かめ用、保存しない）
   document.addEventListener('keydown', (e) => {
     if (!mode || e.key === 'Escape' || e.repeat) return;
     if (mode === 'preview' && e.target && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(e.target.tagName)) return;   // パネルの操作は邪魔しない
@@ -435,6 +467,8 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
     if (!act || act === 'none') { if (mode === 'view') say('キー：' + e.key + '（' + e.code + '）'); return; }
     e.preventDefault();
     if (act === 'recenter') { recenter('正面を合わせました（' + name + '）'); return; }
+    if (act === 'item') { adjustItem(); return; }
+    if (act === 'next') { adjustNext(); return; }
     const g = gazeNow();
     if (g) { fireGaze(g); return; }
     if (act === 'button') recenter('正面を合わせました（' + name + '）');
@@ -515,7 +549,7 @@ export function createStereo({ renderer, scene, camera, controls, look, fpsEl, f
         toggle('リモコン（カーソル）があるときは、見つめて反応せず目印も出さない', () => p.gaze.offWithRemote !== false, (v) => { p.gaze.offWithRemote = v; }),
         slider('見つめる時間（秒）', () => p.gaze.dwell, (v) => { p.gaze.dwell = v; }, 0.5, 4, 0.1),
         toggle('押したボタンの名前をゴーグルの中に出す（確かめ用・保存しない）', () => showKeys, (v) => { showKeys = v; }),
-        el('p', { class: 'note' }, 'ボタンとして使うキー：' + Object.entries(p.keys || {}).filter(([, a]) => a !== 'none').map(([k, a]) => (k === ' ' ? 'スペース' : k) + '＝' + ({ button: '反応／正面', react: '反応', recenter: '正面' }[a] || a)).join('・') + '。ほかのキーは、ゴーグルの中に名前が出ます（stereo.json の keys で足せます）。'),
+        el('p', { class: 'note' }, 'ボタンとして使うキー：' + Object.entries(p.keys || {}).filter(([, a]) => a !== 'none').map(([k, a]) => (k === ' ' ? 'スペース' : k) + '＝' + ({ button: '反応／正面', react: '反応', recenter: '正面', item: '項目の切り替え', next: '次へ' }[a] || a)).join('・') + '。ほかのキーは、ゴーグルの中に名前が出ます（stereo.json の keys で足せます）。'),
       ),
       section('レンズのゆがみ補正',
         toggle('ゆがみ補正をかける', () => p.lens.on, (v) => { p.lens.on = v; }),

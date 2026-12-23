@@ -47,6 +47,7 @@ lookPanel.onBuilt = (S) => { $('fps').hidden = !S.fps; };
 const stereo = createStereo({ renderer, scene, camera, controls, look, fpsEl: $('fps'), flash: (t, e) => flash(t, e),
   // 見つめて反応（ゴーグルの中）：タッチと同じ対応表。touch.json に gaze が書いてなければ tap（なければ stroke）を使う
   getVrm: () => vrm, isBusy: () => !!(motion && motion.busy),
+  onNextMotion: () => stereoNextMotion(),   // リモコンの X（動きの項目のとき）：一覧の動きを順に
   onGaze: (region, side, point) => {
     // 見ていた所を軽くつついた扱い：画面をタップしたときと同じく、近くの揺れもの（髪・胸など）に見えない手を入れて少し押し込み、すぐ離す（2026-12-22 先生）
     if (springTouch && point) {
@@ -352,18 +353,33 @@ function fillMotionList(ch) {
     }
   }
 }
-let menuLabel = '', menuExpr = false;
+// 立体視のリモコン（X）：「動き」の一覧を、一覧と同じ並び（ポーズ・繰り返し・一連の動き・動き）で順に始める。最後の次は止める（2026-12-23 先生）
+function stereoNextMotion() {
+  const ch = currentChar(); if (!ch || !motion) return null;
+  const order = ['pose', 'loop', 'once', null];
+  const items = motionItems(ch).sort((a, b) => order.indexOf(a.mode) - order.indexOf(b.mode));
+  if (!items.length) return null;
+  // 順番は自分で数える（前の動きが終わるのを待つ間に続けて押しても、次へ進むように）
+  if (stereoMotionIdx >= items.length - 1) { stereoMotionIdx = -1; startGen++; motion.releaseMotion(); return '止める'; }
+  const it = items[++stereoMotionIdx];
+  startMotion(it.id, it.label);
+  return it.label + '（' + (stereoMotionIdx + 1) + '/' + items.length + '）';
+}
+let stereoMotionIdx = -1;
+let menuLabel = '', menuExpr = false, startGen = 0;
 async function startMotion(id, label) {
   if (!motion) return;
   if (id === 'code:wave' || id === 'code:look') { motion.startIdle(id.slice(5)); return; }
   if (id === 'code:pat') { motion.pat(); return; }
   const c = (currentChar().motionConf || {})[id] || {};
+  const gen = ++startGen;   // 待つ間に別の動きを選んだ・止めたときは、こちらは始めない（リモコンで続けて押したとき）
   // ほかの動きの途中なら、先にその動きを終えて待機に戻ってから始める（いきなり切り替えると姿勢が跳ぶ）
   if (motion.playing) {
     motion.releaseMotion();
     menuMotion = null;
     for (let i = 0; i < 80 && motion.playing; i++) await new Promise((r) => setTimeout(r, 50));
   }
+  if (gen !== startGen) return;
   const mode = await motion.playMotion(id, { mode: c.type || 'auto', holdAt: c.holdAt, fade: c.fade, loopFrom: c.loopFrom });
   if (!mode) { flash('動きが見つかりませんでした：' + id, true); return; }
   if (!c.type && typeof mode === 'string') seenMode.set(currentChar().motions.get(id), mode);
