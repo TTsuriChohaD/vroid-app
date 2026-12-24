@@ -8,7 +8,8 @@
 //   5. 腕・肩・指（入れ替える骨）は、コードの姿勢から VRMA の角度へ重み w で近づける ＝ ② 切り替える
 //   6. 表情・まばたき・目線（③ 見る先だけ決める）→ vrm.update()
 import * as THREE from 'three';
-import { applyPose, LOOK, WAVE, PAT, HAND_MOTIONS, FISTS, FLOOR, STROKE } from './pose.js';
+import { applyPose, LOOK, WAVE, PAT, HAND_MOTIONS, FISTS, FLOOR, STROKE, ICE } from './pose.js';
+import { updateIce } from './props.js';
 import { createPlayer } from './vrma.js';
 import { setBustSqueeze } from './springs.js';
 
@@ -135,7 +136,7 @@ export function createMotion(vrm, camera, { getMotion = async () => null, emotio
     // 手をひざに置く動き（前かがみ）：VRMA の時刻に合わせて、手を置く重みを決める
     const hm = a && HAND_MOTIONS[a.name];
     // 手の形の動き（pose：knees＝ひざに置く、fists＝胸の前でグーをくっつける）
-    let kneesW = 0, fistsW = 0, floorW = 0, chinW = 0, leanWaveW = 0, leanWaveSide = 'right';
+    let kneesW = 0, fistsW = 0, floorW = 0, chinW = 0, iceW = 0, leanWaveW = 0, leanWaveSide = 'right';
     if (hm) {
       const [t0, t1, t2, t3] = hm.times, pt = player.clipTime;   // 動きの中の時刻（ポーズで保っている間は止まっている）
       // 直線で渡す（pose.js の側で、手を離す・置く段取りがなめらかにつなぐ。ここでもなめらかにすると途中が速くなりすぎた）
@@ -145,13 +146,14 @@ export function createMotion(vrm, camera, { getMotion = async () => null, emotio
       if (hm.pose === 'fists') fistsW = hw;
       if (hm.pose === 'floor') floorW = hw;
       if (hm.pose === 'chin') chinW = hw;
+      if (hm.pose === 'ice') iceW = hw;
       // ひざに置いた手を挙げて手を振る（再生を始めてからの時間で。ポーズで保っている間も時間は進む）。止めると体と一緒に下ろす
       if (hm.wave) { leanWaveW = Math.min(lin((player.time - hm.wave.start) / hm.wave.rise), hw); leanWaveSide = hm.wave.side; }
     }
     // 頭をなでている間の小さな反応（手の方へかしげる・目を細める）。なめらかに入れて、なめらかに戻す
     strokeW += ((stroke.on ? 1 : 0) - strokeW) * (1 - Math.exp(-dt / Math.max(0.05, STROKE.fadeSec / 3)));
     strokeSide += (stroke.side - strokeSide) * (1 - Math.exp(-dt / 0.15));
-    applyPose(vrm, t, { lookW, lookP: idleP, waveW, patW: patByVRMA ? 0 : pw, patT: t - patAt, animW, blendShoulders, kneesW, fistsW, floorW, chinW, leanWaveW, leanWaveSide,
+    applyPose(vrm, t, { lookW, lookP: idleP, waveW, patW: patByVRMA ? 0 : pw, patT: t - patAt, animW, blendShoulders, kneesW, fistsW, floorW, chinW, iceW, iceT: player.time - ICE.start, leanWaveW, leanWaveSide,
       strokeW, strokeSide });
     // 胸の前でグーの間だけ、胸を左右から寄せる（脇をしめて胸を寄せる）
     // 四つん這い（両手を床につく）の間も同じように寄せる（2026-11-29 先生）
@@ -159,6 +161,8 @@ export function createMotion(vrm, camera, { getMotion = async () => null, emotio
 
     // 5. 腕・指は、コードの姿勢から VRMA へ切り替える（肩は腕を解く前に混ぜてある）
     if (a) for (const [b, q] of snap) if (REPLACE.test(b) && !isShoulder(b)) node(b).quaternion.slerp(q, a.w);
+    // 手に持つ小物（棒のアイス）を手の骨に合わせる
+    updateIce(vrm, iceW, ICE.side);
 
     // 6. 表情：手を振る間はにっこり、感情の表情（タッチ・セリフ）は決めた時間だけ。VRMA に表情が入っていれば、そちらに任せる
     const vrmaFace = a && a.hasExpr && a.w > 0.5;
@@ -166,7 +170,8 @@ export function createMotion(vrm, camera, { getMotion = async () => null, emotio
       const target = {};
       const put = (n, w) => { if (hasExpr(n)) target[n] = Math.max(target[n] || 0, w); };
       put('happy', WAVE.happy * waveW);
-      put('relaxed', STROKE.squint * strokeW);   // なでている間は目を細める（照れ・にっこりの表情は重ねたまま）
+      put('relaxed', STROKE.squint * strokeW);
+      put('aa', ICE.mouthOpen * ((applyPose.ice && applyPose.ice.mouth) || 0));   // アイスをなめるとき、口を少し開ける   // なでている間は目を細める（照れ・にっこりの表情は重ねたまま）
       if (!patByVRMA && pw > 0 && !emo) put('happy', PAT.happy * pw);   // VRMA がないときの、なでられた表情
       if (emo && t < emo.until) for (const [n, w] of Object.entries(emo.weights)) put(n, w);
       // fadeSec でおよそ 95% まで移る速さ（感情の表情がないときは前と同じ速さ）

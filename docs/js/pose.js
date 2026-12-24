@@ -2,6 +2,7 @@
 // 角度は rad、位置は m。骨は正規化された骨（T ポーズが 0）。
 // 向き：キャラクターは +Z（こちら）を向く。キャラクターの右手側はワールドの -X、左手側は +X。
 import * as THREE from 'three';
+import { ICE_PROP } from './props.js';
 
 // ---------- 直しやすい数値の表 ----------
 
@@ -98,6 +99,8 @@ export const HAND_MOTIONS = {
   crawl_rock: { pose: 'floor', times: [1.5, 2.9, 4.15, 5.55] },
   // 女の子座りで、右手をあごの前で軽く握って前後に振る（2026-11-29 先生）。座り終わる少し前から手を上げ、止めると起き上がり始めに下ろす
   sit_shake: { pose: 'chin', times: [1.8, 2.85, 2.85, 4.0] },   // 上げる・下ろすのを 0.85・0.75 秒にすると手首が 1 コマ 8〜9 度回った
+  // ひざ立ちで、右手に持った棒のアイスをなめる（2026-12-24 先生）。ひざ立ちになる少し前から手を上げ、止めると起き上がり始めに下ろす
+  kneel_ice: { pose: 'ice', times: [1.25, 2.3, 2.3, 3.45] },
 };
 
 // 前かがみのまま手を振る（lean_wave）：手のひらの中心を顔の横へ（頭の骨から、キャラの外・上・前。m、世界の向き）。
@@ -168,8 +171,95 @@ export const CHIN = {
   pull: 0.2,                  // 重ねた手を離す長さ（割合）
 };
 
-const TABLES = { CLASP, BREATH, LOOK, WAVE, PAT, KNEES, HAND_MOTIONS, LEAN_WAVE, FISTS, FLOOR, CHIN, STROKE };
+// 棒のアイスをなめる（kneel_ice。2026-12-24 先生）。右手で棒を握り、ふだんは胸の前・あごの下で持ち、ときどき口へ運んで 2 回なめる。
+// 位置・向きは頭の向きで（首をかしげても口に合う）。値は「外＝＋・上・前」（m・rad）。アイスの形は props.js の ICE_PROP
+export const ICE = {
+  side: 'right',
+  mouth: [0, -0.005, 0.098],  // 口（くちびるの前の面）：頭の骨から。パープルは口の真ん中が頭の骨とほぼ同じ高さ、くちびるの前の面が前 約 0.09
+  rest: [0.06, -0.12, 0.17],  // 持って待つとき、アイスの先が来る所（頭の骨から 外・下・前）
+  tiltRest: 0.25,             // 待つときのアイスの傾き（顔の方へ。0＝まっすぐ上）
+  tiltLick: 0.6,              // なめるときの傾き（先を口に向けて、アイスの下の方は口より前）
+  stroke: 0.03,               // なめる長さ（アイスの先から 0.03 m 下の所から、先まで舌でなめ上げる＝アイスが下へ動く）
+  licks: 2,                   // 1 回口へ運ぶと何回なめるか
+  cycle: [1.4, 0.6, 1.1, 0.6],// 1 回の流れ（秒）：持って待つ・口へ運ぶ・なめる・離す
+  start: 2.3,                 // なめ始める時刻（再生を始めてから。ひざ立ちになる所）
+  nod: 0.05,                  // なめ上げるのに合わせて顔を少し上げる（rad）
+  mouthOpen: 0.35,            // なめるときの口の開き（'aa'）
+  elbow: [-0.5, -0.7, 0.4],   // 肘を逃がす向き（右腕の値＝X − が外）。下・外・少し前
+  fingers: [0, 0, 1],         // 開いた手なら指先が向く向き（前）。こぶしの指の背が前を向き、手のひらは体の真ん中を向く
+  curl: 0.85,                 // 棒を握る
+  pull: 0.2,                  // 重ねた手を離す長さ（割合）
+  // 左手（アイスを食べている間。2026-12-24 先生：左手の位置を変えたい）。標準はふだんの「手を重ねる」左手と同じ所（右手が離れたまま）
+  leftAt: [-0.008, -0.02, 0.13],   // 左手のひらの中心：腰の骨から、腰の向きで 外・上・前（m）
+  leftThumb: [0.337, 0],           // 親指の向き：上から前へ倒す・内（体の真ん中の方）へ倒す（rad）。標準＝上・少し前＝手のひらが体の側
+  leftElbow: [-0.35, -0.9, -0.25], // 左ひじを逃がす向き（右腕の値の決まり＝X − が外）
+  leftCurl: 0.18,                  // 左手の指の曲げ
+};
+// 今の流れの中の位置：{ k：0 待つ → 1 口、lick：なめる長さの割合（1＝先から stroke 下、0＝先）、mouth：口の開き 0〜1 }
+function icePhase(T) {
+  const [a, b, c, d] = ICE.cycle, P = a + b + c + d;
+  if (T < 0) return { k: 0, lick: 1, mouth: 0 };
+  const u = T % P;
+  if (u < a) return { k: 0, lick: 1, mouth: 0 };
+  if (u < a + b) { const x = smooth01((u - a) / b); return { k: x, lick: 1, mouth: x }; }
+  if (u < a + b + c) { const x = (u - a - b) / c; return { k: 1, lick: 0.5 + 0.5 * Math.cos(x * Math.PI * 2 * ICE.licks), mouth: 1 }; }
+  const x = smooth01((u - a - b - c) / d); return { k: 1 - x, lick: 1, mouth: 1 - x };
+}
+// w：手を上げる重み、T：なめ始めてからの秒。返すのは { act, mouth }（act＝手の重み、mouth＝口の開き 0〜1）
+function iceLick(B, root, w, T) {
+  const side = ICE.side;
+  const ua = B(side + 'UpperArm'), la = B(side + 'LowerArm'), hd = B(side + 'Hand'), head = B('head');
+  if (!ua || !la || !hd || !head) return { act: 0, mouth: 0 };
+  const m = side === 'left' ? 1 : -1;   // 外の向き（右手は -X）
+  const pw = smooth01(w / ICE.pull), aw = smooth01(w);
+  pullOut(B, side, pw);
+  if (aw <= 0) return { act: 0, mouth: 0 };
+  const ph = icePhase(T);
+  // なめ上げるのに合わせて顔を少し上げる（先に頭を動かしてから、口の位置を読む）
+  if (ph.k > 0) head.quaternion.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-ICE.nod * ph.k * (1 - ph.lick), 0, 0)));
+  head.updateWorldMatrix(true, false);
+  const rq = new THREE.Quaternion(); head.getWorldQuaternion(rq);
+  const local = (x, y, z) => V3(x * m, y, z).applyQuaternion(rq);
+  const H = head.getWorldPosition(new THREE.Vector3());
+  // アイスの向き（棒の向き＝手の +Z）：上から顔の方へ傾ける
+  const tilt = ICE.tiltRest + (ICE.tiltLick - ICE.tiltRest) * ph.k;
+  const axis = local(0, Math.cos(tilt), -Math.sin(tilt)).normalize();
+  // アイスの先が来る所：待つ所 → 口（なめる間は、先が口より stroke×lick 上＝口は先より下の所に触れる）
+  const tipRest = H.clone().add(local(...ICE.rest));
+  const tipLick = H.clone().add(local(...ICE.mouth)).add(axis.clone().multiplyScalar(ICE.stroke * ph.lick));
+  const tip = tipRest.lerp(tipLick, ph.k);
+  // 手の向き：+Z＝アイスの向き、指先（開いたとき）＝前
+  const f = local(...ICE.fingers).projectOnPlane(axis).normalize();
+  const Z = axis, X = side === 'right' ? f.clone().negate() : f.clone(), Y = Z.clone().cross(X);
+  const handW = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
+  // こぶしの穴 → アイスの先までのずれ（props.js の形から）。手首の目標＝先 − （穴までのずれ＋穴から先まで）
+  const gp = ICE_PROP.grip, tipLen = ICE_PROP.body.to;
+  const off = V3(side === 'right' ? gp[0] : -gp[0], gp[1], gp[2] + tipLen).applyQuaternion(handW);
+  const keep = hd.quaternion.clone();
+  armIK(B, side, tip.sub(off), aw, null, V3(...ICE.elbow), 0);
+  la.updateWorldMatrix(true, false);
+  const handLocal = la.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(handW);
+  const blended = keep.clone().slerp(handLocal, aw);
+  const tw = twistAbout(blended, V3(1, 0, 0), KNEES.forearmTwist * aw);   // ねじれは前腕に（手首が細くならないように）
+  la.quaternion.multiply(tw);
+  hd.quaternion.copy(tw.invert().multiply(blended));
+  // 左手：決めた所へ（重みは右手と同じ。標準の値ならふだんの位置のまま）
+  const other = side === 'right' ? 'left' : 'right', hips = B('hips');
+  if (hips && B(other + 'Hand')) {
+    hips.updateWorldMatrix(true, false);
+    const hq = hips.getWorldQuaternion(new THREE.Quaternion()), mo = other === 'left' ? 1 : -1;
+    const [lx, ly, lz] = ICE.leftAt, [tf, ti] = ICE.leftThumb;
+    const want = hips.getWorldPosition(new THREE.Vector3()).add(V3(lx * mo, ly, lz).applyQuaternion(hq));
+    const thumb = V3(-mo * Math.sin(ti) * Math.cos(tf), Math.cos(ti) * Math.cos(tf), Math.sin(tf)).applyQuaternion(hq);
+    reachPalm(B, other, want, aw, thumb, V3(...ICE.leftElbow));
+  }
+  return { act: aw, mouth: ph.mouth * aw };
+}
+
+const TABLES = { CLASP, BREATH, LOOK, WAVE, PAT, KNEES, HAND_MOTIONS, LEAN_WAVE, FISTS, FLOOR, CHIN, ICE, STROKE };
 const DEFAULTS = JSON.parse(JSON.stringify(TABLES));
+// 標準の値（上書きする前）の写し。PC の道具（tools/hand/）が「標準からの違い」だけを保存するのに使う
+export const poseDefaults = (name) => JSON.parse(JSON.stringify(DEFAULTS[name] || null));
 export function setPoseOverrides(over) {
   for (const [name, table] of Object.entries(TABLES)) {
     Object.assign(table, JSON.parse(JSON.stringify(DEFAULTS[name])));   // まず標準に戻す
@@ -586,12 +676,16 @@ export function applyPose(vrm, t, s) {
   if (s.leanWaveW > 0) waveAct = Math.max(waveAct, leanWave(B, vrm.scene, s.leanWaveW, t, s.leanWaveSide || 'right'));
   // 女の子座りで、あごの前で軽く握って前後に振る（sit_shake）
   const chinAct = s.chinW > 0 ? chinShake(B, vrm.scene, s.chinW, t) : 0;
+  // ひざ立ちで、棒のアイスをなめる（kneel_ice）。口の開きは motion.js が表情にする
+  const ice = s.iceW > 0 ? iceLick(B, vrm.scene, s.iceW, s.iceT ?? 0) : { act: 0, mouth: 0 };
+  applyPose.ice = ice;
 
   // 指：ふだんはほとんど伸ばす。手を振るときは開く
   let curl = CLASP.curl + (KNEES.curl - CLASP.curl) * kneeAct;
   curl += (FISTS.curl - curl) * fistAct;
   curl += (FLOOR.curl - curl) * floorAct;
   const chinCurl = (c) => c + (CHIN.curl - c) * chinAct;   // 握る手だけ
-  curlHand(B, 'right', CHIN.side === 'right' ? chinCurl(curl * (1 - waveAct)) : curl * (1 - waveAct));
-  curlHand(B, 'left', CHIN.side === 'left' ? chinCurl(curl) : curl);
+  const iceCurl = (c) => c + (ICE.curl - c) * ice.act;
+  curlHand(B, 'right', iceCurl(CHIN.side === 'right' ? chinCurl(curl * (1 - waveAct)) : curl * (1 - waveAct)));
+  curlHand(B, 'left', (CHIN.side === 'left' ? chinCurl(curl) : curl) + (ICE.leftCurl - curl) * ice.act);
 }

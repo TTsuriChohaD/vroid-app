@@ -5,7 +5,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { createMotion } from './motion.js';
 import { setupTouch, DEFAULT_TOUCH, EMOTIONS } from './touch.js';
-import { setPoseOverrides } from './pose.js';
+import { setPoseOverrides, poseDefaults } from './pose.js';
 import { buildPack, outfitForToday } from './pack.js';
 import { loadSavedPack, savePack, loadSavedModel, saveModel, deleteSaved } from './store.js';
 import { loadVRMA, classifyVRMA } from './vrma.js';
@@ -493,6 +493,7 @@ window.vroidApp = {
   loadArrayBuffer, frameView, camera, controls, usePack, renderer, scene,
   get motion() { return motion; }, get pack() { return pack; }, get current() { return current; }, get vrm() { return vrm; },
   get lastTouch() { return lastTouch; }, onTouch, look, get springTouch() { return springTouch; }, get ar() { return ar; }, stereo,
+  pose: { setPoseOverrides, poseDefaults },   // PC の道具（手の動きの道具）が数値をその場で差し替える
 };
 
 // ---------- AR（ar.js。2026-11-24 先生：立体視より先に AR） ----------
